@@ -79,7 +79,7 @@ python -m unittest
 
 ## Making a release
 
-Raise `VERSION` in `roost/__init__.py`, add a heading for it to `CHANGELOG.md`, and push a tag with the same number, such as `v1.1.0`. GitHub tests it on Windows, builds the installer and publishes it.
+Raise `VERSION` in `roost/__init__.py`, add a heading for it to `CHANGELOG.md`, then make a release on GitHub with a new tag of the same number, such as `v1.1.0`. A few minutes later GitHub has tested it on Windows and added the installer.
 
 ## Credits
 

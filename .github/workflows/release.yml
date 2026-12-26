@@ -70,5 +70,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python -c "import pathlib,re; t=pathlib.Path('CHANGELOG.md').read_text(encoding='utf-8'); n=re.split(r'^## ', t, flags=re.M)[1].partition('\n')[2].strip(); pathlib.Path('build/notes.md').write_text(pathlib.Path('installer/notes.md').read_text(encoding='utf-8')+'\n## What is in it\n\n'+n+'\n', encoding='utf-8')"
-          gh release create $env:GITHUB_REF_NAME build\Roost-Setup.exe --title "Roost $env:VERSION" --notes-file build\notes.md
+          gh release view $env:GITHUB_REF_NAME *> $null                       # made by hand on GitHub: fill it in
+          if ($LASTEXITCODE) { gh release create $env:GITHUB_REF_NAME build\Roost-Setup.exe --title "Roost $env:VERSION" --notes-file build\notes.md }
+          else {
+            gh release upload $env:GITHUB_REF_NAME build\Roost-Setup.exe --clobber
+            if (-not $LASTEXITCODE) { gh release edit $env:GITHUB_REF_NAME --title "Roost $env:VERSION" --notes-file build\notes.md }
+          }
           if ($LASTEXITCODE) { throw "publishing failed" }
