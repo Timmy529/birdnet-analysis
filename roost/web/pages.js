@@ -181,8 +181,8 @@ Pages.nearby = (view) => {
     box.append(h("div", { class: "row" }, h("span", { class: "small muted grow" }, `${d.stations.reduce((a, n) => a + n, 0).toLocaleString()} sound stations compared, ${plural(d.near, "station")} within about ${dist(50)} of you. Updated ${ago(d.fetched)}.`), App.boot.demo ? null : btn("Look again", look, "sm", "sync")), grid);
     if (d.thin) grid.append(h("section", { class: "card w12" }, empty("There are too few sound stations in your part of the world to see birds moving.")));
     else {
-      add({ title: "Heading your way", sub: "The cells run from far north to far south: the brighter, the more it is heard there this week. The outlined one is around you.", cls: "w6" }, by("coming"), "Nothing on its way at the moment. Migration runs from about February to June and August to December.");
-      add({ title: "In your region now", sub: "On the move and heard around you, but not lately at your place", cls: "w6" }, by("around"), "Nothing you're missing.");
+      add({ title: "Heading your way", sub: "The cells run from far north to far south: the brighter, the more it is heard there this week. The outlined one is around you.", cls: d.moving.length ? "w6" : "w12" }, by("coming"), NOTHING_COMING);
+      if (d.moving.length) add({ title: "In your region now", sub: "On the move and heard around you, but not lately at your place", cls: "w6" }, by("around"), "Nothing you're missing.");
     }
     add({ title: "Near you, not heard by you", sub: `Within about ${dist(50)} in the last week${d.ebird ? " (eBird: two weeks)" : ""}, and not at your place for a month`, cls: "w6" }, d.close.slice(0, 20), d.near ? "Your nodes heard everything the others did." : "No sound station near you is on BirdWeather.", closeList);
     const w = widgetCard({ w: "notable", size: 6, o: { n: 15 } }, []);
@@ -195,7 +195,7 @@ Pages.nearby = (view) => {
       () => ({ cols: ["Week of", ...BELT], rows: d.weeks.map((x, i) => [fmtDate(x.from), ...r.belts[i]]) })); };
       grid.append(c); show();
     }
-    box.append(h("p", { class: "small dim", style: "max-width:85ch" }, `How it is worked out: the detections per station in five belts, each about ${dist(333)} deep and 10 degrees of longitude wide, compared over five weeks and with the same weeks last year. It knows nothing about the weather. Sound stations make mistakes too, so one station alone is marked as unsure.`), credit(d));
+    box.append(h("p", { class: "small dim", style: "max-width:85ch" }, `How it is worked out: the detections per station in five belts, each about ${dist(333)} deep and 10 degrees of longitude wide, compared over five weeks and with the same weeks last year. It is made for the migration seasons, is less sure in November, and knows nothing about the weather. Sound stations make mistakes too, so one station alone is marked as unsure.`), credit(d));
   }).catch((e) => box.append(empty(e.message)));
 };
 

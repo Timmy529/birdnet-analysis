@@ -44,6 +44,16 @@ class Movement(unittest.TestCase):
         self.assertIsNone(self.look([w[::-1] for w in self.SOUTHWARD], [0, 0, 0, 0, 0, 0]))
         self.assertEqual(self.look([w[::-1] for w in self.SOUTHWARD], [0, .1, 1, 3, 5, 5], today=dt.date(2026, 4, 20))["toward"], "north")
 
+    def test_quiet_between_the_seasons(self):
+        for day in ((2026, 12, 20), (2027, 1, 5), (2026, 6, 25)):
+            self.assertIsNone(self.look(self.SOUTHWARD, [0, .1, 1, 3, 5, 5], today=dt.date(*day)))
+        self.assertEqual([nearby.season(dt.date(2026, m, 20)) for m in (1, 5, 6, 7, 11, 12)], [1, 1, 0, -1, -1, 0])
+
+    def test_already_past(self):
+        """More to come by last year's calendar, but hardly any are left on the side they come from."""
+        past = [[2, 2, 2, 1, 0], [1, 2, 2, 2, 0], [.5, 1, 2, 3, 1], [.2, .5, 2, 4, 2], [0, .3, 2, 5, 3]]
+        self.assertNotEqual(self.look(past, [2, 2, 2, 2, 4, 5])["state"], "coming")
+
     def test_here_and_leaving(self):
         through = [[1, 5, 5, 0, 0], [0, 3, 6, 1, 0], [0, 1, 5, 3, 0], [0, 0, 2, 5, 1], [0, 0, .5, 4, 3]]
         heard = {"Avis nova": {"sci": "Avis nova", "com": "New bird", "last": "2026-09-28"}}
@@ -94,6 +104,7 @@ class Around(Case):
         a = nearby.around(analysis.Scope(self.store))
         self.assertEqual({r["com"] for r in a["close"]}, {"Belted Kingfisher", "Snowy Owl"})      # the sparrow was heard here as well
         fisher = next(r for r in a["close"] if r["com"] == "Belted Kingfisher")
+        self.assertEqual(nearby.close_by({"close": {"species": {"Corvus brachyrhynchos": {"com": "American Crow", "n": 900, "before": 800}}}}, {}, AUTUMN, "")[0]["sure"], None)
         self.assertEqual((fisher["at"], fisher["way"], fisher["sure"]), (3, "east", True))
         owl = a["notable"][0]
         self.assertEqual((owl["places"], owl["spot"], owl["checked"], len(a["notable"])), (2, "", True, 1))    # a private place isn't named

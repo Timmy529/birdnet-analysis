@@ -114,7 +114,7 @@ MOVERS = [("Sphyrapicus varius", "Yellow-bellied Sapsucker", 380, 130), ("Setoph
 def surroundings(store, now, rnd):
     """What BirdWeather and eBird might have said about the neighbourhood."""
     today = now.date()
-    side = 1 if today.month >= 7 or today.month == 1 else -1
+    side = 1 if today.month >= 7 else -1
     mid = [(lo + hi) / 2 * nearby.KM for lo, hi in nearby.BELTS]
     stations = [160, 540, 620, 290, 120]
 
@@ -136,7 +136,7 @@ def surroundings(store, now, rnd):
 
     def seen(com, days, km, way, spot, places, checked):
         return {"com": com, "last": str(now - dt.timedelta(days=days))[:16], "km": km, "way": way, "spot": spot, "places": places, "checked": checked}
-    area.save(store, "around", {"lat": 40.0, "lon": -83.0, "day": str(today), "weeks": weeks, "usual": usual,
+    area.save(store, "around", {"made_up": True, "lat": 40.0, "lon": -83.0, "day": str(today), "weeks": weeks, "usual": usual,
               "close": {"stations": 21, "where": "", "from": "", "to": "", "species": {k: dict(v, com=c) for k, (c, v) in close.items()}},
               "ebird": {"notable": {"Bubo scandiacus": seen("Snowy Owl", 2, 38, "north", "Old airfield", 1, True), "Asio flammeus": seen("Short-eared Owl", 1, 29, "north", "Prairie reserve", 3, False)},
                         "recent": {"Falco sparverius": seen("American Kestrel", 1, 6, "southeast", "Mill Road", 9, True), "Megaceryle alcyon": seen("Belted Kingfisher", 3, 4, "east", "Mill Pond", 5, True)}}})

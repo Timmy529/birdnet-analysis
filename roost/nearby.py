@@ -223,19 +223,28 @@ def _mine(s):
             s.q("sci, com, MAX(date) AS last, MIN(date) AS first, COUNT(DISTINCT date) AS days", "GROUP BY sci", period=False)}
 
 
+def season(today):
+    """-1 when birds go south, 1 when they go north, 0 in between: then they only wander, and looking back at
+    past Decembers a forecast was no better than chance."""
+    t = (today.month, today.day)
+    return 1 if (1, 15) <= t <= (6, 10) else -1 if (7, 10) <= t <= (11, 30) else 0
+
+
 def movement(d, mine, today):
     """Every species on its way north or south, and what that means here. None when there are too few stations.
 
     Two signs count. Its centre of gravity shifts the way the season goes. Or it is building up on the side it
     comes from while last year's calendar says its time here is still ahead: early in a migration the numbers
     grow at the far end first, which would look like a shift backwards."""
+    if not season(today) and not d.get("made_up"):
+        return []
     weeks = d["weeks"][::-1]                                 # oldest first
     mid = [(lo + hi) / 2 * KM for lo, hi in BELTS]
     # a belt nearly without stations can't tell where birds are
     belts = [i for i in range(len(BELTS)) if min(w["stations"][i] for w in weeks) >= 8]
     if HOME not in belts or len(belts) < 3:
         return None
-    ways = [-1] if today.month >= 8 else [1] if 2 <= today.month <= 6 else [-1, 1]      # south, north, or either in between
+    ways = [season(today)] if season(today) else [-1, 1]
     names = {s: v[0] for w in weeks for s, v in w["species"].items()}
     out = []
     for sci, com in names.items():
@@ -271,7 +280,8 @@ def movement(d, mine, today):
         if away is not None and away <= 10:
             state = "leaving" if fading and not ahead else "here"
         else:
-            state = "coming" if ahead else "gone" if fading else "around"
+            # on its way only if there are more of them where they come from
+            state = "coming" if ahead and source > home[-1] else "gone" if fading else "around"
         out.append({"sci": m["sci"] if m else sci, "com": m["com"] if m else com, "state": state, "toward": "south" if way < 0 else "north",
                     "shift": round(abs(shift)) if sure else None, "centre": round(centre[-1]), "belts": table, "home": home,
                     "last": m["last"] if m else None, "listed": bool(m), "due": d["usual"][due]["from"] if due >= 2 else None,
@@ -306,7 +316,8 @@ def close_by(d, mine, today, state):
         if seen:
             r["last_seen"] = seen["last"]
         scarce = taxa.state_scarcity(taxa.find(r["sci"], r["com"]), state) if state else None
-        sure = len(r["by"]) > 1 or (r.get("at") or 0) >= 2 or (seen is not None)
+        # None: how many stations heard it wasn't looked up
+        sure = True if len(r["by"]) > 1 or seen is not None or (r.get("at") or 0) >= 2 else None if r.get("at") is None else False
         r.update(listed=bool(m), mine=m["last"] if m else None, fresh=r["n"] > 0 and r["before"] == 0, sure=sure)
         # sound alone at one station is as likely a mix-up there as here
         r["score"] = round((0 if m else 1) + (scarce or 0) + (.5 if r["fresh"] else 0) + (.8 if sure else 0) + min(1, math.log10(1 + r["n"]) / 3), 2)

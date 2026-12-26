@@ -58,12 +58,12 @@ What you don't want to see can go: every card on the other pages has a button to
 
 Off until you press **Look around me**. It then asks twice a day while Roost is open:
 
-- [BirdWeather](https://www.birdweather.com), which collects what public sound stations hear. Roost compares detections per station in five belts, from far north to far south of you, over five weeks and with the same weeks last year. A bird is *heading your way* when its centre is shifting towards you, or when it is building up on the side it comes from and last year's calendar says its time here is still ahead. No account needed.
+- [BirdWeather](https://www.birdweather.com), which collects what public sound stations hear. Roost compares detections per station in five belts, from far north to far south of you, over five weeks and with the same weeks last year. A bird is *heading your way* when there are more of them on the side it comes from, and either its centre is shifting the way the season goes, or it is building up there while last year's calendar says its time here is still ahead. No account needed.
 - [eBird](https://ebird.org), the Cornell Lab's sightings by birders, if you add your own free key: unusual birds, and what else was seen within 50 km. The key is for personal, non-commercial use, and is kept on your computer.
 
 A bird others near you reported lately also gets 15 points more evidence in the rarity score.
 
-Tried on six past dates and places in spring and autumn 2026, 131 of the 143 birds it called *heading your way* became at least 1.5 times as frequent in that region in the four weeks after, against about a third of the other birds. That says they reach your region, not that one will sit by your microphone.
+Tried on 12 past dates and places in the eastern half of the US during migration, 182 of the 204 birds it called *heading your way* (89%) became at least 1.5 times as frequent in that region in the four weeks after, against about a third of the other birds. Some of its limits were set with these same dates, so expect a little less. In November it was right 7 times out of 11, and in December no better than chance, so between the seasons (December to mid January, and mid June to early July) it says nothing. And it means that they reach your region, not that one will sit by your microphone.
 
 ## Fixing misclassifications
 

@@ -71,9 +71,10 @@ const moveList = (rows) => h("div", { class: "list" }, rows.map((r) => h("div", 
 function closeText(r) {
   const where = r.km === undefined ? "" : `${dist(r.km)} ${r.way}${r.spot ? ` (${r.spot})` : ""}`, by = r.by.includes("eBird") && r.by.includes("BirdWeather") ? "heard and seen" : r.by[0] === "eBird" ? "seen" : "heard";
   const last = [r.last, r.last_seen].filter(Boolean).sort().pop();
-  return [where && `Nearest ${where}`, last ? `last ${by} ${shortDate(last)}` : by, r.at ? plural(r.at, "station") : ""].filter(Boolean).join(" · ");
+  return [where && `Nearest ${where}`, last ? `last ${by} ${shortDate(last)}` : r.n ? `${by} ${r.n.toLocaleString()} times this week` : by, r.at ? plural(r.at, "station") : ""].filter(Boolean).join(" · ");
 }
-const closeList = (rows) => h("div", { class: "list" }, rows.map((r) => h("div", { class: "item" }, pic(r.sci, r.com), h("div", { class: "grow wrap" }, birdLink(r.sci, r.com), h("span", { class: "small muted" }, closeText(r))), !r.sure ? h("span", { class: "badge warn", title: "One sound station only, and nobody reported seeing it. It could be a mix-up there." }, "Unsure") : r.fresh ? h("span", { class: "badge good", title: "Stations near you didn't hear it the week before" }, "Just arrived") : !r.listed ? h("span", { class: "badge", title: "Not on your list yet" }, "New for you") : null)));
+const NOTHING_COMING = "Nothing is on its way at the moment. Roost looks for it while birds migrate: mid January to early June, and mid July to November. In between they only wander, and a forecast would be a guess.";
+const closeList = (rows) => h("div", { class: "list" }, rows.map((r) => h("div", { class: "item" }, pic(r.sci, r.com), h("div", { class: "grow wrap" }, birdLink(r.sci, r.com), h("span", { class: "small muted" }, closeText(r))), r.sure === false ? h("span", { class: "badge warn", title: "One sound station only, and nobody reported seeing it. It could be a mix-up there." }, "Unsure") : r.fresh ? h("span", { class: "badge good", title: "Stations near you didn't hear it the week before" }, "Just arrived") : !r.listed ? h("span", { class: "badge", title: "Not on your list yet" }, "New for you") : null)));
 const credit = (d) => h("p", { class: "small dim", style: "margin-top:10px" }, "From ", h("a", { href: "https://www.birdweather.com", target: "_blank", rel: "noreferrer" }, "BirdWeather"), d.ebird && [" and ", h("a", { href: "https://ebird.org", target: "_blank", rel: "noreferrer" }, "eBird")], `, ${ago(d.fetched)}.`);
 
 const WIDGETS = {
@@ -122,7 +123,7 @@ const WIDGETS = {
       c?.setSub("The cells show where each bird is this week, from far north to far south. The outlined one is around you.");
       if (d.thin) return b.append(empty("Too few sound stations in your part of the world to tell."));
       const rows = d.moving.filter((r) => r.state === "coming" || r.state === "around").slice(0, +(o?.n || 6));
-      b.append(rows.length ? moveList(rows) : empty("Nothing is on its way at the moment. Migration runs from about February to June and August to December."), credit(d));
+      b.append(rows.length ? moveList(rows) : empty(NOTHING_COMING), credit(d));
     },
     table: (d) => ({ cols: ["Bird", "What", "Moving", "Due"], rows: (d.moving || []).map((r) => [r.com, MOVES[r.state], r.toward, r.due ? fmtDate(r.due) : ""]) }),
   },
