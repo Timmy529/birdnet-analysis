@@ -1,0 +1,2 @@
+# Only needed for the SSH features (safe edits, undo, offload). Everything else is plain Python.
+paramiko>=3.4

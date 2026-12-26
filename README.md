@@ -1,0 +1,80 @@
+# Roost
+
+A dashboard for your [BirdNET-Pi](https://github.com/Nachtzuster/BirdNET-Pi) nodes that runs on your laptop instead of on the Pi. It copies the detections over your home network, does the heavy work here, and can write corrections back.
+
+![The dashboard, with made-up birds](docs/dashboard.png)
+
+## Start
+
+You need [Python 3.9 or newer](https://www.python.org/downloads/) (on Windows, tick **Add python.exe to PATH** in the installer). Then download this repository (green **Code** button, **Download ZIP**, unpack it) or clone it, and:
+
+| | |
+|---|---|
+| Windows | double-click `start.bat` |
+| Mac | double-click `start.command` (the first time: right-click, Open) |
+| Linux | `./start.sh` |
+
+The page opens at <http://localhost:8790>. The first start needs the internet for a minute, to install SSH support. After that Roost works without it.
+
+To look around with made-up birds first: `start.bat --demo` or `./start.sh --demo`. Your own data isn't touched.
+
+## Connect a node
+
+Under **Nodes**, add the address you open BirdNET-Pi with, for example `birdframe.local`, and press **Save and test**. Then sync **All time** once, so that trends and forecasts have something to go on.
+
+Two ways to connect, and SSH is worth the extra minute:
+
+| | Web only | With SSH |
+|---|---|---|
+| You fill in | the address (and BirdNET-Pi's password, if you set one) | also the Pi's user name and password, or a key file |
+| A sync transfers | the whole database, if it changed | only the period you choose |
+| Change a detection to another bird | yes, but BirdNET-Pi sets its confidence to 0 on the node, and birds with an apostrophe (Cooper's Hawk) can't be written | yes, confidence kept |
+| Declassify | yes, for good on the node | yes, can be undone |
+| Offload: free up the Pi | no | yes |
+
+If the name doesn't resolve on your network, use the IP address.
+
+## What's in it
+
+- **Dashboard**: *Edit dashboard* adds, moves and resizes widgets and sets their period. Make as many dashboards as you like.
+- **Species**: everything about one bird: pictures, hours, seasons, best recordings, which birds it keeps company with.
+- **Review & fix**: see below.
+- **Trends** and **Explore**: arrivals and departures, dawn chorus, diversity, year against year; or choose birds, a measure, a time axis and a split yourself.
+- **Forecast**: the chance of hearing each bird over the next two weeks, expected arrivals, and how well the forecast did on days that already happened.
+- **Rare birds**: two scores. *Rarity* is how unusual the bird is here; *evidence* is how well the detections back it up. A rare bird with weak evidence is more often a mix-up than a find.
+- **History**: *Twin days* finds the days in your own data that were most like a given day. *The area through the years* gets a species' reports around you from [GBIF](https://www.gbif.org), as a share of all bird reports.
+- **Several nodes**: every detection has its node's tag. The buttons at the top switch between the unified picture and single nodes. Calls of the same species on different nodes within 15 seconds count once; change that in Settings.
+
+## Fixing misclassifications
+
+Listen, then confirm, change or declassify: one detection, a selection, everything that matches a filter, or by a rule ("this species below 80% at this node is the gate"). It shows in Roost at once. The node's database is only changed when you press **Write changes** (or straight away, if you choose that in Settings).
+
+Over SSH, the node's database is backed up first to `~/roost-backups` (the last three are kept), and declassified clips move to `~/BirdSongs/Roost_Removed` on the Pi for 90 days instead of being deleted.
+
+## Offload
+
+**Offload** saves a period to this computer: a database file in BirdNET-Pi's own format, and the sound clips. Clearing the node is a separate step. Before a clip is deleted there, it is compared with the copy here by size, and stays if they differ. Clips you protected in BirdNET-Pi stay too. You choose whether only clips go, or the database records as well.
+
+## Updates
+
+**Settings, Update** gets the latest version from this repository's default branch, tests it, and restarts. If it won't run, the version before is put back. Your data stays as it is.
+
+## Your data
+
+Everything is in the `data` folder next to the program: back it up to back up Roost. Node passwords are stored there as plain text, so keep the folder to yourself.
+
+Only this computer can open the page. `--lan` lets others on your network in; there is no password, so only do that at home.
+
+Roost goes online for four things only: installing SSH support, updates, bird pictures (it sends species names to Wikipedia) and area history when you ask for it (it sends species names and a rough box around your nodes to GBIF).
+
+Options: `--port 9000`, `--data D:\birds`, `--lan`, `--demo`, `--no-browser`.
+
+## Tests
+
+```
+python -m unittest
+```
+
+## Credits
+
+Species texts are from [Wikipedia](https://en.wikipedia.org) (CC BY-SA 4.0). Pictures come from Wikimedia Commons, each with its credit on the bird's page. State counts are from [iNaturalist](https://www.inaturalist.org), area history from [GBIF](https://www.gbif.org). Detections are by [BirdNET](https://birdnet.cornell.edu), made by the Cornell Lab of Ornithology and Chemnitz University of Technology.
