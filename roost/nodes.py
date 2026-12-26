@@ -6,6 +6,7 @@ backup first and can be undone. Without one, BirdNET-Pi's own "delete" and "chan
 pages are used, with their limits (see web_edit).
 """
 import base64
+import contextlib
 import gzip
 import json
 import logging
@@ -107,10 +108,9 @@ def download_db(node, folder, force=False):
         if magic != b"SQLite format 3\0":
             raise Problem(f"What the node has at {path} isn't a BirdNET-Pi database.")
         try:
-            with sqlite3.connect(part) as con:
+            with contextlib.closing(sqlite3.connect(part)) as con:   # Windows can't replace an open file
                 fine = con.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
                 con.execute("SELECT COUNT(*) FROM detections").fetchone()
-            con.close()
         except sqlite3.DatabaseError as e:
             if "no such table" in str(e):
                 raise Problem(f"The database at {path} has no detections table, so it isn't BirdNET-Pi's.") from e

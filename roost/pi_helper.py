@@ -18,10 +18,12 @@ import os
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 
 COLS = ["Date", "Time", "Sci_Name", "Com_Name", "Confidence", "Lat", "Lon", "Cutoff", "Week", "Sens",
         "Overlap", "File_Name"]
+OPEN = threading.local()                       # connections of the request being answered
 KEEP_BACKUPS = 3
 KEEP_REMOVED_DAYS = 90
 
@@ -60,6 +62,7 @@ def connect(db, write=False):
     if write and not os.access(db, os.W_OK):
         raise Refused("This login may not change %s. Use the account BirdNET-Pi runs under." % db)
     con = sqlite3.connect(db, timeout=30, isolation_level=None)
+    OPEN.__dict__.setdefault("cons", []).append(con)
     if not write:
         con.execute("PRAGMA query_only=1")
     return con
@@ -296,6 +299,9 @@ def run(op, p):
         return {"ok": False, "error": "The node's database said: %s. Nothing was changed." % e}
     except OSError as e:
         return {"ok": False, "error": "%s: %s" % (e.strerror, e.filename)}
+    finally:                                     # Windows can't replace a file that is still open
+        while OPEN.__dict__.get("cons"):
+            OPEN.cons.pop().close()
 
 
 def main(packed):
