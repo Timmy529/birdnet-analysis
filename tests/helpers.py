@@ -119,5 +119,11 @@ class Case(unittest.TestCase):
         return [r["id"] for r in self.store.q("SELECT id FROM detections WHERE com=? ORDER BY ts", (com,))]
 
 
+def own(real, fake):
+    """A stand-in for time.sleep or time.time in this thread only: background threads of other tests keep the real one."""
+    me = threading.current_thread()
+    return lambda *a: (fake if threading.current_thread() is me else real)(*a)
+
+
 def ago(**k):
     return NOW - dt.timedelta(**k)

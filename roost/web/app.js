@@ -59,7 +59,8 @@ const put = (e, ...kids) => { e.replaceChildren(...kids.flat(3).filter((k) => k 
 const isHidden = (k) => App.boot.settings.hidden.includes(k);
 async function setHidden(k, hide) {
   const now = App.boot.settings.hidden.filter((x) => x !== k);
-  App.boot.settings = (await api("settings", { hidden: hide ? [...now, k] : now })).settings;
+  App.boot.settings.hidden = hide ? [...now, k] : now;       // at once, so that a quick second click builds on it
+  await api("settings", { hidden: App.boot.settings.hidden });
   // a filter that can't be seen any more must not go on filtering
   if (hide && k === "bar:nodes") App.filter.nodes = [];
   if (hide && k === "bar:conf") App.filter.min_conf = "";
@@ -76,10 +77,13 @@ const SYNCS = [["day", "Last 24 hours"], ["last", "Since the last sync"], ["week
 // ------------------------------------------------------------------ the server
 async function api(path, body, raw) {
   let r;
+  const saving = path === "settings" && body !== undefined;
+  if (saving) App.saves++;
   try {
     r = await fetch("/api/" + path, body === undefined ? {} : { method: "POST", headers: { "X-Roost": "1", ...(raw ? {} : { "Content-Type": "application/json" }) }, body: raw ? body : JSON.stringify(body) });
   } catch (e) { throw new Error("Roost isn't running any more. Start it again, then reload this page."); }
   const out = await r.json().catch(() => ({}));
+  if (saving) App.saves++;
   if (!r.ok) throw new Error(out.error || `The program answered with an error (${r.status}).`);
   return out;
 }
@@ -276,7 +280,7 @@ async function fill(c, promise, draw, tab) {
 
 // ------------------------------------------------------------------ the app
 const App = {
-  boot: null, status: {}, asked: new Set(), page: null, filter: { period: "month", from: "", to: "", nodes: [], min_conf: "" },
+  boot: null, saves: 0, status: {}, asked: new Set(), page: null, filter: { period: "month", from: "", to: "", nodes: [], min_conf: "" },
   scope() {
     const f = this.filter;
     return { period: f.period, from: f.period === "custom" ? f.from : "", to: f.period === "custom" ? f.to : "", nodes: f.nodes.join(","), min_conf: f.min_conf };
@@ -348,7 +352,9 @@ const App = {
     return out;
   },
   async refresh(redraw = true) {
-    this.boot = await api("boot");
+    const saves = this.saves, boot = await api("boot");
+    if (saves !== this.saves) boot.settings = this.boot.settings;   // something was saved meanwhile: this answer is older
+    this.boot = boot;
     this.status = this.boot.status;
     this.frame();
     if (redraw) this.go(true);

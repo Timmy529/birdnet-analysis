@@ -1,11 +1,12 @@
 """Reading nodes, unifying them, and writing corrections back."""
 import datetime as dt
 import sqlite3
+import time
 from unittest import mock
 
 from roost import analysis, nodes, work
 from roost.store import Problem
-from tests.helpers import CARDINAL, HAWK, WREN, Case, ago, make_db, pi_rows
+from tests.helpers import CARDINAL, HAWK, WREN, Case, ago, make_db, own, pi_rows
 
 
 class Sync(Case):
@@ -152,7 +153,7 @@ class Background(Case):
         def sleep(s):
             clock[0] += s
             turns.pop(0)() if turns else self.fail("too long")
-        with mock.patch.object(work.time, "sleep", sleep), mock.patch.object(work.time, "time", lambda: clock[0]), \
+        with mock.patch.object(work.time, "sleep", own(time.sleep, sleep)), mock.patch.object(work.time, "time", own(time.time, lambda: clock[0])), \
                 self.assertRaises(SystemExit):
             work.auto_push(self.store, jobs)
 

@@ -2,12 +2,13 @@
 import datetime as dt
 import json
 import re
+import time
 import unittest
 from unittest import mock
 
 from roost import analysis, nearby, rarity, server
 from roost.store import Problem
-from tests.helpers import WREN, Case, ago
+from tests.helpers import WREN, Case, ago, own
 
 AUTUMN = dt.date(2026, 10, 1)
 
@@ -140,7 +141,7 @@ class Around(Case):
             if len(calls) == 1:
                 raise OSError("unable to open database file")
             return real()
-        with mock.patch.object(nearby.time, "sleep", side_effect=[None, None, SystemExit]), mock.patch.object(self.store, "settings", settings), \
+        with mock.patch.object(nearby.time, "sleep", own(time.sleep, mock.Mock(side_effect=[None, None, SystemExit]))), mock.patch.object(self.store, "settings", settings), \
                 self.assertLogs("roost", "ERROR"), self.assertRaises(SystemExit):
             nearby.keep_fresh(self.store, jobs)
         jobs.start.assert_called_once()

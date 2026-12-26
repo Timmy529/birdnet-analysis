@@ -6,6 +6,7 @@
 - **Archive** (was Offload) is one step: copy a period, check every record and every clip by checksum, and only then clear it from the node. If anything differs, nothing is cleared.
 - Archiving a period again adds to its file instead of replacing it.
 - Fixed: undoing the renaming of an archived detection no longer puts it back on the node, and "since the last sync" no longer skips hours after an older period was synced or archived.
+- Fixed: a setting, or a card you had just hidden, could come back when the page was reloading at that moment.
 
 ## 1.1.0
 
