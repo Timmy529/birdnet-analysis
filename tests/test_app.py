@@ -122,6 +122,19 @@ class Internet(Case):
         self.assertEqual(photos.info()[WREN[0]]["credit"], "Jo & Co · CC BY 4.0 · Wikimedia Commons")
         self.assertTrue(photos.path(WREN[0]).is_file())
 
+    def test_busy_wikipedia_is_not_a_missing_picture(self):
+        self.file_node("Yard", [(ago(hours=2), WREN, .9)])
+        self.sync()
+        photos = media.Photos(self.store)
+
+        def answer(url):
+            if "api.php" in url:
+                return json.dumps({"query": {"pages": [{"title": "Carolina wren", "thumbnail": {"source": "https://upload/x.jpg"}}]}}).encode()
+            raise urllib.error.HTTPError(url, 429, "busy", {}, None)
+        with mock.patch.object(photos, "_get", answer), mock.patch("time.sleep"), self.assertRaises(urllib.error.HTTPError):
+            photos._fetch([WREN[0]])
+        self.assertIsNone(self.store.one("SELECT 1 FROM photos"))
+
     def test_area_history(self):
         self.file_node("Yard", [(ago(hours=2), WREN, .9)])
         self.sync()

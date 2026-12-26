@@ -105,7 +105,8 @@ class Photos:
                         self.queue.pop(sci, None)
             except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
                 log.info("pictures: no answer from Wikipedia (%s); trying again later", e)
-                self.offline_until = time.time() + 300
+                asked = (e.headers.get("Retry-After") or "") if isinstance(e, urllib.error.HTTPError) and e.headers else ""
+                self.offline_until = time.time() + max(300, int(asked) if asked.isdigit() else 0)
             except Exception:
                 log.exception("pictures")
                 self.offline_until = time.time() + 300
@@ -152,6 +153,8 @@ class Photos:
                 try:
                     data = self._get(p["thumbnail"]["source"])
                 except urllib.error.HTTPError as e:
+                    if e.code == 429 or e.code >= 500:       # busy, not missing: the whole batch comes back later
+                        raise
                     log.info("pictures: %s for %s", e, sci)
                     data = b""
                 ext = kind_of(data)

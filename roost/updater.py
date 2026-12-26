@@ -34,7 +34,7 @@ NOW = {"step": "", "error": "", "latest": None, "notes": "", "checked": 0}
 def ours(path):
     """One of the program's own files, never your data."""
     parts = path.split("/")
-    return (all(re.fullmatch(r"\w[\w.-]*", p) for p in parts) and parts[0] not in ("data", "venv")
+    return (all(re.fullmatch(r"\w[\w.-]*", p) for p in parts) and parts[0] not in ("data", "venv", "python", "build")
             and pathlib.PurePosixPath(path).suffix in KINDS)
 
 

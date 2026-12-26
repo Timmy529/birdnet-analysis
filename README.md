@@ -6,7 +6,9 @@ A dashboard for your [BirdNET-Pi](https://github.com/Nachtzuster/BirdNET-Pi) nod
 
 ## Start
 
-You need [Python 3.9 or newer](https://www.python.org/downloads/) (on Windows, tick **Add python.exe to PATH** in the installer). Then download this repository (green **Code** button, **Download ZIP**, unpack it) or clone it, and:
+**Windows:** download [Roost-Setup.exe](https://github.com/Timmy529/birdnet-analysis/releases/latest/download/Roost-Setup.exe) and open it. Nothing else is needed. If Windows says it protected your PC, click **More info**, then **Run anyway**: the installer isn't signed.
+
+**Mac, Linux, or Windows without the installer:** you need [Python 3.9 or newer](https://www.python.org/downloads/) (on Windows, tick **Add python.exe to PATH** in the installer). Then download this repository (green **Code** button, **Download ZIP**, unpack it) or clone it, and:
 
 | | |
 |---|---|
@@ -61,7 +63,7 @@ Over SSH, the node's database is backed up first to `~/roost-backups` (the last 
 
 ## Your data
 
-Everything is in the `data` folder next to the program: back it up to back up Roost. Node passwords are stored there as plain text, so keep the folder to yourself.
+Everything is in the `data` folder next to the program (with the installer: `%LocalAppData%\Programs\Roost\data`; uninstalling leaves it there): back it up to back up Roost. Node passwords are stored there as plain text, so keep the folder to yourself.
 
 Only this computer can open the page. `--lan` lets others on your network in; there is no password, so only do that at home.
 
@@ -74,6 +76,10 @@ Options: `--port 9000`, `--data D:\birds`, `--lan`, `--demo`, `--no-browser`.
 ```
 python -m unittest
 ```
+
+## Making a release
+
+Raise `VERSION` in `roost/__init__.py`, add a heading for it to `CHANGELOG.md`, and push a tag with the same number, such as `v1.1.0`. GitHub tests it on Windows, builds the installer and publishes it.
 
 ## Credits
 

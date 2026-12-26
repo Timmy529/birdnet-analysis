@@ -21,4 +21,3 @@ if not exist "%RUN%" set "RUN=%PY%"
   %RUN% -m pip install -q --disable-pip-version-check -r requirements.txt || echo SSH support could not be installed ^(offline?^). Roost still reads nodes over the web; it tries again next time.
 )
 %RUN% roost.py %*
-if errorlevel 1 pause

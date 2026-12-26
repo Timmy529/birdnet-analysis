@@ -9,7 +9,7 @@ const choose = (value, options, o = {}) => h("select", o, options.map(([v, t]) =
 // ------------------------------------------------------------------ first start
 Pages.welcome = (view) => {
   view.append(head("Welcome to Roost", "Your BirdNET-Pi's detections, copied to this computer, where there is room to look at them properly."),
-    h("section", { class: "card", style: "max-width:720px" }, h("h2", {}, "Connect your first node"), nodeForm({ name: "Birdframe", url: "birdframe.local", kind: "pi", enabled: 1 }, () => { location.hash = "#/nodes"; })));
+    h("section", { class: "card", style: "max-width:720px" }, h("h2", {}, "Connect your first node"), nodeForm({ name: "", kind: "pi", enabled: 1 }, () => { location.hash = "#/nodes"; })));
 };
 
 // ------------------------------------------------------------------ dashboard
@@ -356,7 +356,7 @@ function nodeForm(n, done, cancel) {
   const v = { ...n }, isFile = () => v.kind === "file";
   const inp = (k, o = {}) => text(v[k], { oninput: (e) => { v[k] = e.target.value; }, ...o });
   const secret = (k) => inp(k, { type: "password", autocomplete: "new-password", placeholder: n["has_" + k] ? "Saved. Leave empty to keep it" : "" });
-  const web = h("div", { class: "stack" }, h("div", { class: "fields" }, field("Address", inp("url", { placeholder: "birdframe.local" }), "The name or IP address you open BirdNET-Pi with"), field("BirdNET-Pi password", secret("web_password"), "Only if you set one in BirdNET-Pi's settings")),
+  const web = h("div", { class: "stack" }, h("datalist", { id: "addresses" }, ["birdnetpi.local", "birdframe.local"].map((x) => h("option", { value: x }))), h("div", { class: "fields" }, field("Address", inp("url", { placeholder: "birdnetpi.local", list: "addresses" }), "The name or IP address you open BirdNET-Pi with"), field("BirdNET-Pi password", secret("web_password"), "Only if you set one in BirdNET-Pi's settings")),
     h("details", { open: !!n.ssh_user || !n.id }, h("summary", {}, "SSH login, for changing the database"), h("p", { class: "small muted", style: "margin-bottom:10px" }, "Recommended. Reading works without it, but with it corrections are exact and can be undone, a sync only transfers the period you choose, and offloading can free up the Pi. It's the user name and password you set when you made the Pi's SD card."), h("div", { class: "fields" }, field("User name", inp("ssh_user", { autocomplete: "off" })), field("Password", secret("ssh_password")), field("Or a key file", inp("ssh_key", { placeholder: "~/.ssh/id_ed25519" })), field("Port", inp("ssh_port", { type: "number", value: n.ssh_port || 22 })))),
     h("details", {}, h("summary", {}, "Database somewhere else"), field("Path of birds.db", inp("db_path", { placeholder: "/scripts/birds.db" }), "On the web server, or with SSH a full path like /home/me/BirdNET-Pi/scripts/birds.db. Leave empty for BirdNET-Pi's usual place.")));
   const file = h("div", { class: "fields" }, field("Path of birds.db", inp("db_path", { placeholder: "C:\\Users\\me\\birds.db" }), "On this computer or a shared folder. Corrections are written to this file."), field("Folder with the clips", inp("clips_path"), "The one that has By_Date in it. Optional."));

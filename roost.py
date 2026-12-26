@@ -20,6 +20,7 @@ import webbrowser
 
 HERE = pathlib.Path(__file__).resolve().parent
 RESTART = 42
+sys.path.insert(0, str(HERE))
 
 
 def arguments():
@@ -91,6 +92,15 @@ def watch():
         return code
 
 
+def already_running(port):
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=4) as r:
+            return "jobs" in json.load(r)
+    except (OSError, ValueError):
+        return False
+
+
 def stop_with_parent():
     """The launcher holds the other end of stdin. When it is gone, however it went, this ends too."""
     try:
@@ -117,11 +127,15 @@ def serve(a):
     try:
         srv = server.make(st, "0.0.0.0" if a.lan else "127.0.0.1", a.port, demo=a.demo, lan=a.lan)
     except OSError as e:
-        print(f"Port {a.port} is taken ({e.strerror}). Roost may already be running: http://localhost:{a.port}\n"
-              f"Or choose another one: python roost.py --port {a.port + 1}")
-        return 0
+        if already_running(a.port):
+            print("Roost is already running. Opening its page.")
+            if not a.no_browser:
+                webbrowser.open(f"http://localhost:{a.port}")
+            return 0
+        print(f"Port {a.port} is used by another program ({e.strerror}). Choose another one: roost.py --port {a.port + 1}")
+        return 1
     url = f"http://localhost:{a.port}"
-    print(f"Roost {VERSION} is running at {url}  (Ctrl+C stops it)")
+    print(f"Roost {VERSION} is running at {url}\nKeep this window open. Closing it stops Roost.", flush=True)
     if os.environ.get("ROOST_WATCHED"):
         threading.Thread(target=stop_with_parent, daemon=True).start()
     timer = threading.Timer(45, updater.proven)
@@ -148,4 +162,7 @@ if __name__ == "__main__":
         sys.stdout.flush()
         os._exit(code)                                       # don't wait for a slow node
     else:
-        sys.exit(watch())
+        code = watch()
+        if code and os.name == "nt" and sys.stdin and sys.stdin.isatty():
+            input("Roost stopped because of the problem above. Press Enter to close this window.")
+        sys.exit(code)

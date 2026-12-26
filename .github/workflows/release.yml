@@ -1,0 +1,74 @@
+# Tests every push on Windows and builds the installer. A tag such as v1.2.0 also publishes it as a release.
+name: Windows installer
+on:
+  push:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the program and its own Python together
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = python -c "import roost; print(roost.VERSION)"
+          "VERSION=$version" >> $env:GITHUB_ENV
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") { throw "The tag says $env:GITHUB_REF_NAME but the program says $version." }
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/python/3.13.1" -OutFile python.zip
+          Expand-Archive python.zip build\nuget
+          New-Item -ItemType Directory -Force build\app | Out-Null
+          Copy-Item -Recurse build\nuget\tools build\app\python
+          Copy-Item -Recurse roost, roost.py, requirements.txt, README.md, CHANGELOG.md build\app
+          build\app\python\python.exe -m pip install -q --disable-pip-version-check -r requirements.txt
+          if ($LASTEXITCODE) { throw "pip failed" }
+          Get-ChildItem -Recurse -Directory build\app -Filter __pycache__ | Remove-Item -Recurse -Force
+      - name: Tests, with that Python
+        run: |
+          build\app\python\python.exe -B -W ignore -m unittest -v
+          if ($LASTEXITCODE) { throw "tests failed" }
+      - name: Build the installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { throw "Inno Setup is missing" } }
+          & $iscc /Q "/DVersion=$env:VERSION" installer\roost.iss
+          if ($LASTEXITCODE) { throw "the installer didn't build" }
+          Get-Item build\Roost-Setup.exe | Format-List Name, Length
+      - name: Install it and use it
+        run: |
+          $p = Start-Process build\Roost-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
+          if ($p.ExitCode) { throw "installing failed: $($p.ExitCode)" }
+          $home_ = "$env:LOCALAPPDATA\Programs\Roost"
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Roost.lnk")) { throw "no desktop shortcut" }
+          $run = Start-Process "$home_\python\python.exe" "`"$home_\roost.py`" --demo --no-browser" -PassThru -WorkingDirectory $home_
+          $ok = $false
+          foreach ($i in 1..60) { Start-Sleep 1; try { $b = Invoke-RestMethod http://localhost:8790/api/boot; $ok = $true; break } catch {} }
+          if (-not $ok) { throw "it didn't start" }
+          "Version $($b.version), $($b.nodes.Count) nodes"
+          $o = Invoke-RestMethod "http://localhost:8790/api/q/overview?period=month"
+          "$($o.n) detections, $($o.species) species"
+          if ($o.n -lt 100) { throw "the demo is empty" }
+          Stop-Process -Id $run.Id -Force
+          Start-Sleep 3
+          $left = $true; try { Invoke-RestMethod http://localhost:8790/api/status | Out-Null } catch { $left = $false }
+          if ($left) { throw "closing the window left it running" }
+          $u = Start-Process "$home_\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait -PassThru
+          Start-Sleep 3
+          if (Test-Path "$home_\python\python.exe") { throw "uninstalling left the program" }
+          if (-not (Test-Path "$home_\data")) { throw "uninstalling removed the data" }
+      - name: start.bat, for those who have Python
+        run: |
+          cmd /c "start.bat --check"
+          if ($LASTEXITCODE) { throw "start.bat failed" }
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -c "import pathlib,re; t=pathlib.Path('CHANGELOG.md').read_text(encoding='utf-8'); n=re.split(r'^## ', t, flags=re.M)[1].partition('\n')[2].strip(); pathlib.Path('build/notes.md').write_text(pathlib.Path('installer/notes.md').read_text(encoding='utf-8')+'\n## What is in it\n\n'+n+'\n', encoding='utf-8')"
+          gh release create $env:GITHUB_REF_NAME build\Roost-Setup.exe --title "Roost $env:VERSION" --notes-file build\notes.md
+          if ($LASTEXITCODE) { throw "publishing failed" }
