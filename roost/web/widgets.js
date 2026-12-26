@@ -40,7 +40,7 @@ function exploreChart(b, d, o, c, height) {
   const n = (o.birds || []).length, unit = o.metric === "days" || o.metric === "conf" ? (v) => `${Math.round(v)}%` : o.metric === "rate" ? (v) => v.toFixed(1) : undefined;
   if (d.series.length > 8) b.append(h("p", { class: "small dim" }, `Showing the first 8 of ${d.series.length} lines; the table has them all.`));
   // stacked columns would add up averages and percentages, so several series are only stacked when they are counts
-  const several = d.series.length > 1, view = o.view === "columns" && several && o.metric !== "n" ? "line" : o.view;
+  const several = d.series.length > 1, view = o.view === "columns" && several && (o.metric || "n") !== "n" ? "line" : o.view;
   plot(b, { view }, c, { view: "line", height, x: d.x, fmtX: xName(d.bucket), fmtTip: xLong(d.bucket), fmtY: unit, series: d.series.slice(0, 8).map((s, i) => ({ name: seriesName(s, n, o.split), y: s.y, color: o.split === "node" && n < 2 ? nodeColor(s.split) : Charts.SERIES[i] })) });
 }
 const exploreTable = (d, o) => ({ cols: ["", ...d.series.map((s) => seriesName(s, (o.birds || []).length, o.split))], rows: d.x.map((x, i) => [xLong(d.bucket)(x), ...d.series.map((s) => s.y[i])]) });
@@ -136,7 +136,7 @@ const WIDGETS = {
       const rows = d.close.slice(0, +(o?.n || 6));
       b.append(rows.length ? closeList(rows) : empty(d.near ? "Your nodes heard everything the others did." : "No sound station near you is on BirdWeather."), credit(d));
     },
-    table: (d) => ({ cols: ["Bird", "Detections", "Nearest", "Last"], rows: (d.close || []).map((r) => [r.com, r.n, r.km === undefined ? "" : `${dist(r.km)} ${r.way}`, r.last || r.last_seen || ""]) }),
+    table: (d) => ({ cols: ["Bird", "Detections", "Nearest", "Last"], rows: (d.close || []).map((r) => [r.com, r.n, r.km === undefined ? "" : `${dist(r.km)} ${r.way}`, r.last || r.last_seen ? shortDate(r.last || r.last_seen) : ""]) }),
   },
   notable: {
     name: "Unusual sightings", about: "What eBird calls notable near you", size: 6, opts: ["n"],
@@ -149,7 +149,7 @@ const WIDGETS = {
       const rows = d.notable.slice(0, +(o?.n || 8));
       b.append(rows.length ? h("div", { class: "list" }, rows.map((r) => h("div", { class: "item" }, pic(r.sci, r.com), h("div", { class: "grow wrap" }, birdLink(r.sci, r.com), h("span", { class: "small muted" }, `${dist(r.km)} ${r.way}${r.spot ? `, ${r.spot}` : ""} · ${shortDate(r.last)} · ${plural(r.places, "place")}`)), h("span", { class: "badge " + (r.checked ? "good" : ""), title: r.checked ? "Checked by an eBird reviewer" : "Not checked by a reviewer yet" }, r.checked ? "Checked" : "Unchecked")))) : empty("Nothing unusual was reported."), credit(d));
     },
-    table: (d) => ({ cols: ["Bird", "Nearest", "Last", "Places"], rows: (d.notable || []).map((r) => [r.com, `${dist(r.km)} ${r.way}`, r.last, r.places]) }),
+    table: (d) => ({ cols: ["Bird", "Nearest", "Last", "Places"], rows: (d.notable || []).map((r) => [r.com, `${dist(r.km)} ${r.way}`, shortDate(r.last), r.places]) }),
   },
   overview: {
     name: "Key numbers", about: "Detections, species, new birds and the latest one", size: 12, opts: ["period"],
