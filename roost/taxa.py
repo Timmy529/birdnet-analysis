@@ -53,6 +53,12 @@ def find(sci, com=""):
     return (by_sci.get(sci) or by_sci.get(MOVED.get(sci, "")) or by_com.get(low) or alias.get(sci.lower()) or alias.get(low))
 
 
+def key(sci, com=""):
+    """The same for one species whatever a source calls it (BirdNET, eBird and BirdWeather split some differently)."""
+    t = find(sci, com)
+    return t["key"] if t else sci
+
+
 @functools.lru_cache(1)
 def regions():
     with open(HERE / "regions.tsv", encoding="utf-8") as f:

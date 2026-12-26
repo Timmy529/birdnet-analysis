@@ -44,8 +44,26 @@ If the name doesn't resolve on your network, use the IP address.
 - **Trends** and **Explore**: arrivals and departures, dawn chorus, diversity, year against year; or choose birds, a measure, a time axis and a split yourself.
 - **Forecast**: the chance of hearing each bird over the next two weeks, expected arrivals, and how well the forecast did on days that already happened.
 - **Rare birds**: two scores. *Rarity* is how unusual the bird is here; *evidence* is how well the detections back it up. A rare bird with weak evidence is more often a mix-up than a find.
+- **Around you**: which birds are heading your way on migration, which others near you hear and you don't, and unusual sightings. See below.
 - **History**: *Twin days* finds the days in your own data that were most like a given day. *The area through the years* gets a species' reports around you from [GBIF](https://www.gbif.org), as a share of all bird reports.
 - **Several nodes**: every detection has its node's tag. The buttons at the top switch between the unified picture and single nodes. Calls of the same species on different nodes within 15 seconds count once; change that in Settings.
+
+## Your dashboard
+
+Press **Edit dashboard**. Drag a card by its title to move it, and by its corner to resize it (double-click the corner for the usual height). The arrow keys do the same. **Add a card** has some to track your own things: one number, your own chart, birds to watch, a note. The sliders button on every card chooses how it is shown (columns, line, 24-hour clock, pictures, table...), its period, its node and its title. You can have several dashboards.
+
+What you don't want to see can go: every card on the other pages has a button to hide it, and **Settings, What you want to see** switches off whole pages, the filters at the top, pictures and reminders, and brings things back.
+
+## Around you
+
+Off until you press **Look around me**. It then asks twice a day while Roost is open:
+
+- [BirdWeather](https://www.birdweather.com), which collects what public sound stations hear. Roost compares detections per station in five belts, from far north to far south of you, over five weeks and with the same weeks last year. A bird is *heading your way* when its centre is shifting towards you, or when it is building up on the side it comes from and last year's calendar says its time here is still ahead. No account needed.
+- [eBird](https://ebird.org), the Cornell Lab's sightings by birders, if you add your own free key: unusual birds, and what else was seen within 50 km. The key is for personal, non-commercial use, and is kept on your computer.
+
+A bird others near you reported lately also gets 15 points more evidence in the rarity score.
+
+Tried on six past dates and places in spring and autumn 2026, 131 of the 143 birds it called *heading your way* became at least 1.5 times as frequent in that region in the four weeks after, against about a third of the other birds. That says they reach your region, not that one will sit by your microphone.
 
 ## Fixing misclassifications
 
@@ -67,7 +85,7 @@ Everything is in the `data` folder next to the program (with the installer: `%Lo
 
 Only this computer can open the page. `--lan` lets others on your network in; there is no password, so only do that at home.
 
-Roost goes online for four things only: installing SSH support, updates, bird pictures (it sends species names to Wikipedia) and area history when you ask for it (it sends species names and a rough box around your nodes to GBIF).
+Roost goes online for five things only: installing SSH support, updates, bird pictures (it sends species names to Wikipedia) and area history when you ask for it (it sends species names and a rough box around your nodes to GBIF), and *Around you* once you switch it on (it sends a rough place, rounded to a tenth of a degree, to BirdWeather and eBird).
 
 Options: `--port 9000`, `--data D:\birds`, `--lan`, `--demo`, `--no-browser`.
 
@@ -83,4 +101,4 @@ Raise `VERSION` in `roost/__init__.py`, add a heading for it to `CHANGELOG.md`, 
 
 ## Credits
 
-Species texts are from [Wikipedia](https://en.wikipedia.org) (CC BY-SA 4.0). Pictures come from Wikimedia Commons, each with its credit on the bird's page. State counts are from [iNaturalist](https://www.inaturalist.org), area history from [GBIF](https://www.gbif.org). Detections are by [BirdNET](https://birdnet.cornell.edu), made by the Cornell Lab of Ornithology and Chemnitz University of Technology.
+Species texts are from [Wikipedia](https://en.wikipedia.org) (CC BY-SA 4.0). Pictures come from Wikimedia Commons, each with its credit on the bird's page. State counts are from [iNaturalist](https://www.inaturalist.org), area history from [GBIF](https://www.gbif.org), live detections from [BirdWeather](https://www.birdweather.com), sightings from [eBird](https://ebird.org). Detections are by [BirdNET](https://birdnet.cornell.edu), made by the Cornell Lab of Ornithology and Chemnitz University of Technology.

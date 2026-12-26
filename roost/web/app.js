@@ -22,6 +22,7 @@ const ICONS = {
   box: "M3 7h18v13H3zM3 7l3-4h12l3 4M9 12h6", gear: "M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1-2-4-2.2.8L15 6.5 14.5 4h-5L9 6.5 7.2 7.8 5 7l-2 4 2 1-2 1 2 4 2.2-.8L9 17.5l.5 2.5h5l.5-2.5 1.8-1.3L19 17l2-4z",
   sync: "M20 11a8 8 0 00-14-4L3 10M3 4v6h6M4 13a8 8 0 0014 4l3-3M21 20v-6h-6", down: "M6 9l6 6 6-6", play: "M7 4l13 8-13 8z", x: "M5 5l14 14M19 5L5 19", tag: "M3 12V3h9l9 9-9 9zM7.5 7.5h.01", undo: "M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3",
   table: "M3 5h18v14H3zM3 10h18M9 10v9", pen: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4", plus: "M12 5v14M5 12h14", menu: "M4 6h16M4 12h16M4 18h16", left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7", save: "M12 3v12M7 10l5 5 5-5M4 20h16", sliders: "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4", stop: "M6 6h12v12H6z",
+  compass: "M12 3a9 9 0 100 18 9 9 0 000-18zM15.5 8.5l-2 5-5 2 2-5z", hidden: "M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM4 4l16 16", grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
 };
 function icon(name) {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -54,6 +55,22 @@ const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2023, i, 1).toLocal
 const PERIODS = [["day", "24 h", "Last 24 hours"], ["week", "Week", "Last 7 days"], ["month", "Month", "Last 30 days"], ["ytd", "YTD", "Year to date"], ["year", "Year", "Last 12 months"], ["all", "All time", "All time"], ["custom", "Custom", "Custom period"]];
 /** Replace what is in an element; leaves out null and false, which the browser would print. */
 const put = (e, ...kids) => { e.replaceChildren(...kids.flat(3).filter((k) => k !== null && k !== undefined && k !== false)); return e; };
+/** Things can be switched off in Settings, or with the eye on a card: "page:rare", "bar:conf", "show:pics", "card:Forecast/How good is this?". */
+const isHidden = (k) => App.boot.settings.hidden.includes(k);
+async function setHidden(k, hide) {
+  const now = App.boot.settings.hidden.filter((x) => x !== k);
+  App.boot.settings = (await api("settings", { hidden: hide ? [...now, k] : now })).settings;
+  // a filter that can't be seen any more must not go on filtering
+  if (hide && k === "bar:nodes") App.filter.nodes = [];
+  if (hide && k === "bar:conf") App.filter.min_conf = "";
+  localStorage.setItem("roost-filter", JSON.stringify(App.filter));
+}
+const inMiles = () => (App.boot.settings.units || (/^en-(US|GB|LR)$|^my/.test(navigator.language) ? "mi" : "km")) === "mi";
+function dist(km) {
+  const v = Math.abs(km) * (inMiles() ? 0.621371 : 1), u = inMiles() ? "miles" : "km";
+  return v < 1.5 ? `about 1 ${inMiles() ? "mile" : "km"}` : `${(v >= 100 ? Math.round(v / 10) * 10 : Math.round(v)).toLocaleString()} ${u}`;
+}
+const PAGES = [["", "Dashboard", "home"], ["species", "Species", "bird"], ["review", "Review & fix", "check"], ["trends", "Trends", "trend"], ["explore", "Explore", "search"], ["forecast", "Forecast", "sun"], ["nearby", "Around you", "compass"], ["rare", "Rare birds", "star"], ["history", "History", "clock"], ["nodes", "Nodes", "node"], ["offload", "Offload", "box"], ["settings", "Settings", "gear"]];
 const SYNCS = [["day", "Last 24 hours"], ["last", "Since the last sync"], ["week", "Last 7 days"], ["month", "Last 30 days"], ["ytd", "Year to date"], ["all", "All time"], ["custom", "Custom period"]];
 
 // ------------------------------------------------------------------ the server
@@ -123,7 +140,7 @@ let wantTimer;
 function pic(sci, com, cls = "s") {
   const p = App.boot.pictures[sci];
   if (p) return h("img", { class: "pic " + cls, src: `/api/photo/${encodeURIComponent(sci)}?v=${p.v}`, alt: "", loading: "lazy", title: p.credit });
-  if (sci && !App.asked.has(sci)) {
+  if (sci && !App.asked.has(sci) && !isHidden("show:pics")) {
     wanted.add(sci); App.asked.add(sci);
     clearTimeout(wantTimer);
     wantTimer = setTimeout(() => { api("pictures", { names: [...wanted] }).catch(() => {}); wanted.clear(); }, 400);
@@ -214,12 +231,14 @@ async function removeDialog(ids, { together, filter, count } = {}) {
 
 // ------------------------------------------------------------------ cards
 /** A card with a title, a body drawn from data, and the same data as a table. */
-function card({ title, sub, cls = "w6", tools = [], table }) {
+function card({ title, sub, cls = "w6", tools = [], table, key, fixed }) {
   const body = h("div", { class: "body" }), bar = h("div", { class: "tools" }, tools), subline = h("p", {}, sub || "");
-  const c = h("section", { class: "card " + cls }, h("header", {}, h("div", { class: "grow" }, h("h2", {}, title), subline), bar), body);
+  const name = h("h2", {}, title), c = h("section", { class: "card " + cls }, h("header", {}, h("div", { class: "grow" }, name, subline), bar), body);
   let flipped = false, last = null;
+  if (!fixed) hideable(c, bar, key || title);
   c.body = body;
   c.setSub = (t) => { subline.textContent = t; };
+  c.setTitle = (t) => { name.textContent = t; };
   c.show = (draw, tab) => {
     last = [draw, tab];
     body.replaceChildren();
@@ -233,6 +252,16 @@ function tableOf(cols, rows) {
   const right = cols.map((_, i) => rows.length && rows.every((r) => typeof r[i] === "number" || r[i] === null));
   return h("div", { class: "scroll", style: "max-height:420px" }, h("table", {}, h("thead", {}, h("tr", {}, cols.map((c, i) => h("th", { class: right[i] ? "r" : "" }, c)))),
     h("tbody", {}, rows.map((r) => h("tr", {}, r.map((v, i) => h("td", { class: right[i] ? "r" : "" }, v instanceof Node ? v : typeof v === "number" ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : v ?? "–")))))));
+}
+/** Any card on the pages can be put away with its eye button, and brought back in Settings. */
+function hideable(c, bar, name) {
+  const page = PAGES.find(([k]) => k === location.hash.slice(2).split("/")[0])?.[1] || "Species", k = `card:${page}/${name}`;
+  c.classList.toggle("hide", isHidden(k));
+  bar.append(iconBtn("hidden", "Hide this", doing(async () => {
+    await setHidden(k, true);
+    c.classList.add("hide");
+    toast(`“${name}” is hidden. Settings brings it back.`, false, ["Undo", () => setHidden(k, false).then(() => c.classList.remove("hide")).catch(oops)]);
+  })));
 }
 const empty = (text, ...more) => h("div", { class: "empty" }, h("p", {}, text), ...more);
 /** Fill a card once its data is there; a failed question says so in the card. */
@@ -269,23 +298,23 @@ const App = {
   },
   frame() {
     const here = (location.hash.slice(2) || "").split("/")[0], b = this.boot, f = this.filter;
-    const link = (path, name, ic, count) => h("a", { class: "nav", href: "#/" + path, "aria-current": here === path ? "page" : null, onclick: () => document.body.classList.remove("menu") }, icon(ic), name, count ? h("span", { class: "count" }, count) : null);
-    this.side.replaceChildren(h("a", { class: "brand", href: "#/" }, h("img", { src: "/icon.svg", alt: "" }), "Roost"),
-      link("", "Dashboard", "home"), link("species", "Species", "bird"), link("review", "Review & fix", "check", this.status.waiting || null), link("trends", "Trends", "trend"), link("explore", "Explore", "search"),
-      link("forecast", "Forecast", "sun"), link("rare", "Rare birds", "star"), link("history", "History", "clock"), link("nodes", "Nodes", "node"), link("offload", "Offload", "box"), link("settings", "Settings", "gear", this.status.update ? "New" : null),
+    document.body.classList.toggle("nopics", isHidden("show:pics"));
+    const counts = { review: this.status.waiting || null, settings: this.status.update ? "New" : null };
+    const link = ([path, name, ic], count = counts[path]) => path && isHidden("page:" + path) ? null : h("a", { class: "nav", href: "#/" + path, "aria-current": here === path ? "page" : null, onclick: () => document.body.classList.remove("menu") }, icon(ic), name, count ? h("span", { class: "count" }, count) : null);
+    put(this.side, h("a", { class: "brand", href: "#/" }, h("img", { src: "/icon.svg", alt: "" }), "Roost"), PAGES.map((p) => link(p)),
       h("div", { class: "foot" }, b.demo ? "Demo with made-up birds" : `${b.settings.site_name} · v${b.version}`));
     const set = (v) => { Object.assign(this.filter, v); localStorage.setItem("roost-filter", JSON.stringify(this.filter)); this.frame(); this.go(true); };
     const today = Charts.isoDay(new Date());
     const seg = h("div", { class: "seg", role: "group", "aria-label": "Period" }, PERIODS.map(([k, short, long]) => h("button", { type: "button", title: long, "aria-pressed": String(f.period === k), onclick: () => set(k === "custom" ? { period: k, from: f.from || Charts.isoDay(new Date(Date.now() - 90 * 864e5)), to: f.to || today } : { period: k }) }, short)));
-    const conf = h("select", { "aria-label": "Lowest confidence", title: "Lowest confidence. Birds you confirmed or changed always count.", onchange: (e) => set({ min_conf: e.target.value }) }, [["", "Any confidence"], ["0.7", "70% and up"], ["0.75", "75% and up"], ["0.8", "80% and up"], ["0.85", "85% and up"], ["0.9", "90% and up"], ["0.95", "95% and up"]].map(([v, t]) => h("option", { value: v, selected: String(f.min_conf) === v }, t)));
+    const conf = isHidden("bar:conf") ? null : h("select", { "aria-label": "Lowest confidence", title: "Lowest confidence. Birds you confirmed or changed always count.", onchange: (e) => set({ min_conf: e.target.value }) }, [["", "Any confidence"], ["0.7", "70% and up"], ["0.75", "75% and up"], ["0.8", "80% and up"], ["0.85", "85% and up"], ["0.9", "90% and up"], ["0.95", "95% and up"]].map(([v, t]) => h("option", { value: v, selected: String(f.min_conf) === v }, t)));
     const all = !f.nodes.length;
     const flip = (id) => { const s = new Set(all ? [] : f.nodes); s.has(id) ? s.delete(id) : s.add(id); set({ nodes: s.size === b.nodes.length ? [] : [...s] }); };
-    const chips = b.nodes.length > 1 ? h("div", { class: "row", role: "group", "aria-label": "Nodes" }, h("button", { class: "chip", type: "button", "aria-pressed": String(all), onclick: () => set({ nodes: [] }) }, "All nodes"), b.nodes.map((n) => h("button", { class: "chip", type: "button", "aria-pressed": String(!all && f.nodes.includes(n.id)), onclick: () => flip(n.id) }, h("i", { class: "dot", style: `background:${nodeColor(n.id)};opacity:1` }), n.name))) : null;
+    const chips = b.nodes.length > 1 && !isHidden("bar:nodes") ? h("div", { class: "row", role: "group", "aria-label": "Nodes" }, h("button", { class: "chip", type: "button", "aria-pressed": String(all), onclick: () => set({ nodes: [] }) }, "All nodes"), b.nodes.map((n) => h("button", { class: "chip", type: "button", "aria-pressed": String(!all && f.nodes.includes(n.id)), onclick: () => flip(n.id) }, h("i", { class: "dot", style: `background:${nodeColor(n.id)};opacity:1` }), n.name))) : null;
     const busy = jobRunning("sync"), sp = SYNCS.find(([k]) => k === b.settings.sync_period) || SYNCS[0];
     // pages that look at the whole history, so choosing a period would do nothing
-    const timeless = ["rare", "forecast", "history"].includes(here) || (here === "review" && !/all|removed/.test(location.hash));
-    this.top.replaceChildren(...[iconBtn("menu", "Menu", () => document.body.classList.toggle("menu"), "menu-btn"), here === "settings" || here === "offload" ? null : [timeless ? null : seg,
-      !timeless && f.period === "custom" ? h("div", { class: "row" }, h("input", { type: "date", value: f.from, max: today, "aria-label": "First day", onchange: (e) => e.target.value && set({ from: e.target.value }) }), "to", h("input", { type: "date", value: f.to, max: today, "aria-label": "Last day", onchange: (e) => e.target.value && set({ to: e.target.value }) })) : null,
+    const timeless = ["rare", "forecast", "history", "nearby"].includes(here) || (here === "review" && !/all|removed/.test(location.hash));
+    this.top.replaceChildren(...[iconBtn("menu", "Menu", () => document.body.classList.toggle("menu"), "menu-btn"), here === "settings" || here === "offload" ? null : [timeless || isHidden("bar:period") ? null : seg,
+      !timeless && f.period === "custom" && !isHidden("bar:period") ? h("div", { class: "row" }, h("input", { type: "date", value: f.from, max: today, "aria-label": "First day", onchange: (e) => e.target.value && set({ from: e.target.value }) }), "to", h("input", { type: "date", value: f.to, max: today, "aria-label": "Last day", onchange: (e) => e.target.value && set({ to: e.target.value }) })) : null,
       chips, conf], h("div", { class: "grow" }),
       this.status.waiting ? btn(`Write ${plural(this.status.waiting, "change")} to node${b.nodes.filter((n) => n.waiting).length === 1 ? "" : "s"}`, doing(() => pushAll()), "", "pen") : null,
       b.nodes.length ? h("div", { class: "split" }, h("button", { type: "button", class: "btn main", disabled: busy, title: `Sync ${b.nodes.length > 1 ? "all nodes" : b.nodes[0].name}: ${sp[1].toLowerCase()}`, onclick: doing(() => startSync({ period: sp[0] })) }, icon("sync"), busy ? "Syncing…" : `Sync${b.nodes.length > 1 ? " all" : ""}`), iconBtn("down", "Choose the period and nodes", () => syncDialog(), "main")) : null].flat(2).filter(Boolean));
@@ -307,6 +336,7 @@ const App = {
   /** Things worth saying on top of any page. */
   notices() {
     const out = [];
+    if (isHidden("show:notices")) return out;
     for (const n of this.boot.nodes) {
       const first = n.coverage.spans[0], gap = n.coverage.gaps[n.coverage.gaps.length - 1];
       const later = JSON.parse(sessionStorage.getItem("roost-later") || "[]"), key = `${n.id}:${gap ? gap[0] : "start"}`;

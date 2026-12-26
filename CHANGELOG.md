@@ -1,5 +1,13 @@
 # Changes
 
+## 1.1.0
+
+- **Around you**, a new page: birds heading your way on migration, birds others near you hear and you don't, and unusual sightings. From BirdWeather, and from the Cornell Lab's eBird if you add your own free key. Off until you switch it on.
+- Dashboards: drag cards to move them and pull their corner to resize them, by mouse, finger or keyboard. Every card has options for how it is shown, its period, node and title.
+- New cards: one number, your own chart, birds to watch, bird families, a note, and the ones from Around you. Charts from Explore can be put on a dashboard.
+- Hide what you don't want to see: pages, filters, pictures, reminders and single cards. Settings brings them back.
+- The rarity score counts it as evidence when others near you reported the bird lately.
+
 ## 1.0.0
 
 The first version.

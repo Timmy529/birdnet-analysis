@@ -2,7 +2,7 @@
 const Pages = {};
 const head = (title, text, ...tools) => h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", {}, title), text && h("p", {}, text)), tools);
 const tabs = (now, list, base) => h("div", { class: "tabs", role: "tablist" }, list.map(([k, name]) => h("button", { type: "button", role: "tab", "aria-selected": String(k === now), onclick: () => { location.hash = base + k; } }, name)));
-const field = (name, input, hint) => h(input.tagName === "BUTTON" ? "div" : "label", { class: "field" }, h("span", {}, name), input, hint && h("small", {}, hint));
+const field = (name, input, hint) => h(/^(BUTTON|DIV)$/.test(input.tagName) ? "div" : "label", { class: "field" }, h("span", {}, name), input, hint && h("small", {}, hint));
 const text = (value = "", o = {}) => h("input", { type: "text", value: value ?? "", ...o });
 const choose = (value, options, o = {}) => h("select", o, options.map(([v, t]) => h("option", { value: v, selected: String(v) === String(value ?? "") }, t)));
 
@@ -21,57 +21,183 @@ Pages[""] = (view) => {
   const board = () => boards.find((b) => b.id === now);
   const save = async () => { App.boot.settings.dashboards = structuredClone(boards); await api("settings", { dashboards: boards }); };
   const stopEdit = () => { if (editing) { editing = false; document.body.classList.remove("editing"); } };
+  let grid;
+  const make = (item) => {
+    const b = board(), tools = [iconBtn("sliders", "Options of this card", () => widgetOptions(item, () => { swap(); if (!editing) save().catch(oops); }))];
+    const c = widgetCard(item, tools, true), swap = () => { const n = make(item); c.replaceWith(n); return n; };
+    c.item = item;
+    if (editing) arrange(c, grid, {
+      changed: () => { b.widgets = [...grid.children].map((x) => x.item).filter(Boolean); },
+      redraw: swap,
+      remove: () => {
+        const at = b.widgets.indexOf(item);
+        b.widgets.splice(at, 1);
+        c.remove();
+        toast(`“${item.title || WIDGETS[item.w].name}” removed`, false, ["Undo", () => { b.widgets.splice(at, 0, item); if (board() === b) draw(); if (!editing) save().catch(oops); }]);
+      },
+    });
+    return c;
+  };
   const draw = () => {
     const b = board();
     const strip = h("div", { class: "row" }, boards.map((x) => h("button", { type: "button", class: "chip", "aria-pressed": String(x.id === now), onclick: () => { now = x.id; localStorage.setItem("roost-board", now); draw(); } }, x.name)));
-    if (editing) strip.append(btn("New dashboard", () => { const id = "b" + Date.now(); boards.push({ id, name: "New dashboard", widgets: [{ w: "overview", size: 12, o: {} }] }); now = id; draw(); }, "sm ghost", "plus"));
-    const tools = editing ? [btn("Add widget", () => addWidget(b, draw), "", "plus"), btn("Done", doing(async () => { await save(); stopEdit(); draw(); }), "main")] : [btn("Edit dashboard", () => { editing = true; document.body.classList.add("editing"); draw(); }, "", "sliders")];
+    if (editing) strip.append(btn("New dashboard", () => { const id = "b" + Date.now(); boards.push({ id, name: "New dashboard", widgets: [] }); now = id; localStorage.setItem("roost-board", now); draw(); }, "sm ghost", "plus"));
+    const tools = editing ? [btn("Add a card", () => addWidget((item) => { b.widgets.push(item); draw(); grid.lastElementChild?.scrollIntoView({ behavior: "smooth", block: "center" }); }), "", "plus"), btn("Done", doing(async () => { await save(); stopEdit(); draw(); }), "main")] : [btn("Edit dashboard", () => { editing = true; document.body.classList.add("editing"); draw(); }, "", "pen")];
     const name = editing ? h("div", { class: "row" }, text(b.name, { "aria-label": "Name of this dashboard", oninput: (e) => { b.name = e.target.value; } }),
       boards.length > 1 && btn("Delete this dashboard", async () => { if (await confirmBox("Delete this dashboard?", `“${b.name}” and its layout go. Your data isn't affected.`, "Delete", "bad")) { boards = boards.filter((x) => x !== b); now = boards[0].id; draw(); } }, "sm ghost bad"),
-      btn("Back to the original layout", async () => { if (await confirmBox("Start over?", "All dashboards go back to how they came.", "Start over", "bad")) { boards = structuredClone(DEFAULT_BOARDS); now = boards[0].id; draw(); } }, "sm ghost")) : null;
-    const grid = h("div", { class: "grid" });
-    b.widgets.forEach((item, i) => {
-      if (!WIDGETS[item.w]) return;
-      const c = widgetCard(item);
-      if (editing) editable(c, item, i, b, draw);
-      grid.append(c);
-    });
-    put(box, head(S.site_name === "Home" ? "Dashboard" : S.site_name, "", ...tools), ...[(boards.length > 1 || editing) && strip, name, b.widgets.length ? grid : empty("Nothing on this dashboard yet. Add a widget.")].filter(Boolean));
+      btn("Back to the original layout", async () => { if (await confirmBox("Start over?", "All dashboards go back to how they came.", "Start over", "bad")) { boards = structuredClone(DEFAULT_BOARDS); now = boards[0].id; draw(); } }, "sm ghost"),
+      h("span", { class: "small dim" }, "Drag a card to move it, and its corner to resize it. Changes are kept when you press Done.")) : null;
+    grid = h("div", { class: "grid board" });
+    for (const item of b.widgets) if (WIDGETS[item.w]) grid.append(make(item));
+    put(box, head(S.site_name === "Home" ? "Dashboard" : S.site_name, "", ...tools), (boards.length > 1 || editing) && strip, name, grid, !b.widgets.length && empty("Nothing on this dashboard yet. Press Edit dashboard, then Add a card."));
   };
   view.append(box);
   draw();
   return { leave: () => { if (editing) save().catch(oops); stopEdit(); } };
 };
-let dragged = null;
-function editable(c, item, i, b, draw) {
-  const w = WIDGETS[item.w], o = item.o, sizes = [3, 4, 6, 8, 12], names = { 3: "¼", 4: "⅓", 6: "½", 8: "⅔", 12: "Full" };
-  const shift = (d) => { const j = i + d; if (j < 0 || j >= b.widgets.length) return; b.widgets.splice(j, 0, b.widgets.splice(i, 1)[0]); draw(); };
-  const set = (k, v) => { if (v === "") delete o[k]; else o[k] = v; draw(); };
-  c.prepend(h("div", { class: "edit-bar" }, iconBtn("left", "Move earlier", () => shift(-1)), iconBtn("right", "Move later", () => shift(1)),
-    choose(item.size || w.size, sizes.map((s) => [s, names[s]]), { "aria-label": "Width", onchange: (e) => { item.size = +e.target.value; draw(); } }),
-    w.opts.includes("period") && choose(o.period, [["", "Period: page's"], ...PERIODS.slice(0, 6).map(([k, , long]) => [k, long])], { "aria-label": "Period", onchange: (e) => set("period", e.target.value) }),
-    w.opts.includes("n") && choose(o.n, [["", "How many"], ...[5, 8, 10, 15, 20, 30].map((n) => [n, n])], { "aria-label": "How many", onchange: (e) => set("n", e.target.value) }),
-    w.opts.includes("by") && App.boot.nodes.length > 1 && choose(o.by, [["", "Unified"], ["node", "By node"]], { "aria-label": "Split", onchange: (e) => set("by", e.target.value) }),
-    w.opts.includes("sci") && btn("Choose bird", async () => { const s = await pickSpecies("Which bird?"); if (s) { o.sci = s.sci; o.com = s.com; draw(); } }, "sm"),
-    iconBtn("x", "Remove", () => { b.widgets.splice(i, 1); draw(); }, "ghost sm bad")));
-  c.draggable = true;
-  c.addEventListener("dragstart", (e) => { dragged = i; c.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", ""); });
-  c.addEventListener("dragend", () => c.classList.remove("dragging"));
-  c.addEventListener("dragover", (e) => { e.preventDefault(); c.classList.add("over"); });
-  c.addEventListener("dragleave", () => c.classList.remove("over"));
-  c.addEventListener("drop", (e) => { e.preventDefault(); if (dragged === null || dragged === i) return; b.widgets.splice(i, 0, b.widgets.splice(dragged, 1)[0]); dragged = null; draw(); });
+
+const SNAP = 20;                          // heights go in steps of this many pixels, widths in twelfths of the page
+/** Make a card on a dashboard movable and resizable, by mouse, finger or keyboard. */
+function arrange(c, grid, { changed, redraw, remove }) {
+  const item = c.item, w = WIDGETS[item.w];
+  const step = (d) => { const o = d < 0 ? c.previousElementSibling : c.nextElementSibling; if (!o) return; d < 0 ? o.before(c) : o.after(c); changed(); };
+  const grip = h("button", { type: "button", class: "btn icon ghost sm grip", title: "Drag to move, or use the arrow keys", "aria-label": `Move ${item.title || w.name}`, onkeydown: (e) => {
+    const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+    if (d) { e.preventDefault(); step(d); grip.focus(); c.scrollIntoView({ block: "nearest" }); }
+  } }, icon("grip"));
+  c.firstElementChild.prepend(grip);
+  c.firstElementChild.append(iconBtn("x", "Remove this card", remove, "ghost sm bad"));
+  // moving: the other cards make room while it is dragged
+  c.firstElementChild.addEventListener("pointerdown", (e) => {
+    if (e.button || (e.target.closest("button, a, input, select") && !e.target.closest(".grip"))) return;
+    e.preventDefault();
+    const r = c.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    let last = null, x = e.clientX, y = e.clientY, timer = 0, went = false;
+    const follow = () => { c.style.transform = ""; const n = c.getBoundingClientRect(); c.style.transform = `translate(${x - dx - n.left}px, ${y - dy - n.top}px)`; };
+    const move = (ev) => {
+      x = ev.clientX; y = ev.clientY;
+      if (!went && Math.hypot(x - e.clientX, y - e.clientY) < 5) return;
+      if (!went) { went = true; c.classList.add("dragging"); }
+      const over = document.elementsFromPoint(x, y).map((t) => t.closest(".board > .card")).find((t) => t && t !== c);
+      if (over) {
+        const o = over.getBoundingClientRect(), after = o.width > grid.clientWidth * 0.7 ? y > o.top + o.height / 2 : x > o.left + o.width / 2, key = over.item, now = `${after}`;
+        if (!last || last.key !== key || last.now !== now) { last = { key, now }; if (after ? over.nextElementSibling !== c : over.previousElementSibling !== c) after ? over.after(c) : over.before(c); }
+      } else last = null;
+      follow();
+    };
+    const scroll = () => { const d = y < 90 ? -14 : y > innerHeight - 70 ? 14 : 0; if (d && went) { scrollBy(0, d); follow(); } timer = requestAnimationFrame(scroll); };
+    const end = () => { cancelAnimationFrame(timer); removeEventListener("pointermove", move); removeEventListener("pointerup", end); removeEventListener("pointercancel", end); c.classList.remove("dragging"); c.style.transform = ""; if (went) changed(); };
+    addEventListener("pointermove", move); addEventListener("pointerup", end); addEventListener("pointercancel", end);
+    timer = requestAnimationFrame(scroll);
+  });
+  // resizing: the corner snaps to twelfths of the width and steps of the height
+  const setSize = (size, height) => {
+    if (size !== undefined) { c.classList.remove(`w${item.size || w.size}`); item.size = Math.max(2, Math.min(12, size)); c.classList.add(`w${item.size}`); }
+    if (height !== undefined) { if (height === null) delete item.h; else item.h = Math.max(120, Math.min(1200, Math.round(height / SNAP) * SNAP)); c.style.height = item.h ? item.h + "px" : ""; c.classList.toggle("set", !!item.h); }
+  };
+  const corner = h("button", { type: "button", class: "corner", title: "Drag to resize, or use the arrow keys. Double-click for the usual height.", "aria-label": `Resize ${item.title || w.name}`,
+    ondblclick: () => { setSize(undefined, null); redraw(); },
+    onkeydown: (e) => {
+      const dw = { ArrowLeft: -1, ArrowRight: 1 }[e.key], dh = { ArrowUp: -SNAP, ArrowDown: SNAP }[e.key];
+      if (!dw && !dh) return;
+      e.preventDefault();
+      dw ? setSize((item.size || w.size) + dw) : setSize(undefined, c.offsetHeight + dh);
+      redraw().querySelector(".corner").focus();
+    } });
+  corner.addEventListener("pointerdown", (e) => {
+    if (e.button) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = c.getBoundingClientRect(), gap = parseFloat(getComputedStyle(grid).columnGap) || 16, col = (grid.clientWidth + gap) / 12, tag = h("span", { class: "sizetag" });
+    let went = false;
+    const narrow = matchMedia("(max-width: 1180px)").matches;             // there the widths are fixed by the screen
+    const move = (ev) => {
+      const mx = ev.clientX - e.clientX, my = ev.clientY - e.clientY;
+      if (!went && Math.hypot(mx, my) < 5) return;
+      if (!went) { went = true; c.append(tag); c.classList.add("sizing"); }
+      if (!narrow) setSize(Math.round((r.width + mx + gap) / col));
+      if (Math.abs(my) > 9 || item.h) setSize(undefined, r.height + my);
+      tag.textContent = `${item.size || w.size} of 12 wide${item.h ? `, ${item.h} high` : ""}`;
+    };
+    const end = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", end); removeEventListener("pointercancel", end); if (went) redraw(); };
+    addEventListener("pointermove", move); addEventListener("pointerup", end); addEventListener("pointercancel", end);
+  });
+  c.append(corner);
 }
-function addWidget(b, draw) {
-  const d = dialog("Add a widget", h("div", { class: "catalog" }, Object.entries(WIDGETS).map(([k, w]) => h("button", { type: "button", onclick: async () => {
+
+/** Everything that can be chosen about one card. */
+function widgetOptions(item, done) {
+  const w = WIDGETS[item.w], o = structuredClone(item.o || {}), form = h("div", { class: "stack" });
+  let title = item.title || "";
+  const set = (k) => (e) => { if (e.target.value === "") delete o[k]; else o[k] = e.target.value; };
+  const views = { ...(w.views || {}), ...(w.table ? { table: "Table" } : {}) }, fields = h("div", { class: "fields" });
+  if (Object.keys(views).length > 1) fields.append(field("Shown as", choose(o.view || Object.keys(views)[0], Object.entries(views), { onchange: set("view") })));
+  if (w.opts.includes("number")) fields.append(field("Number", choose(o.number || "n", Object.entries(NUMBERS), { onchange: set("number") })));
+  if (w.opts.includes("explore")) fields.append(field("Measure", choose(o.metric || "n", METRICS, { onchange: set("metric") })), field("Along", choose(o.bucket || "week", ALONG, { onchange: set("bucket") })), field("Split", choose(o.split || "", SPLITS, { onchange: set("split") })));
+  if (w.opts.includes("period")) fields.append(field("Period", choose(o.period, [["", "The one at the top"], ...PERIODS.slice(0, 6).map(([k, , long]) => [k, long])], { onchange: set("period") })));
+  if (w.opts.includes("period") && App.boot.nodes.length > 1) fields.append(field("Nodes", choose(o.nodes, [["", "The ones at the top"], ...App.boot.nodes.map((n) => [n.id, `Only ${n.name}`])], { onchange: set("nodes") })));
+  if (w.opts.includes("n")) fields.append(field("How many", choose(o.n, [["", "The usual"], ...[3, 5, 8, 10, 15, 20, 30].map((n) => [n, n])], { onchange: set("n") })));
+  if (w.opts.includes("by") && App.boot.nodes.length > 1) fields.append(field("Split", choose(o.by, [["", "Unified"], ["node", "By node"]], { onchange: set("by") })));
+  const birds = h("div", { class: "row" });
+  const drawBirds = () => {
+    if (w.opts.includes("sci")) put(birds, btn(o.com || "Choose a bird", async () => { const s = await pickSpecies("Which bird?"); if (s) { o.sci = s.sci; o.com = s.com; drawBirds(); } }, "", "bird"));
+    else put(birds, (o.birds || []).map((b, i) => h("span", { class: "chip", "aria-pressed": "true" }, b.com, h("button", { type: "button", class: "bird-link", "aria-label": `Leave out ${b.com}`, onclick: () => { o.birds.splice(i, 1); drawBirds(); } }, "×"))), (o.birds || []).length < (item.w === "own" ? 8 : 30) && btn("Add a bird", async () => { const s = await pickSpecies("Which bird?"); if (s && !(o.birds || []).some((b) => b.sci === s.sci)) { (o.birds ||= []).push({ sci: s.sci, com: s.com }); drawBirds(); } }, "sm", "plus"), item.w === "own" && !(o.birds || []).length && h("span", { class: "small dim" }, "Without any: all birds together"));
+  };
+  if (w.opts.includes("sci") || w.opts.includes("birds")) { drawBirds(); form.append(field(w.opts.includes("sci") ? "Bird" : "Birds", birds)); }
+  if (w.opts.includes("text")) { const t = h("textarea", { rows: 5, oninput: (e) => { o.text = e.target.value; } }); t.value = o.text || ""; form.append(field("Text", t)); }
+  form.append(fields, field("Title", text(title, { placeholder: w.name, oninput: (e) => { title = e.target.value; } })));
+  return dialog(w.name, form, [["Cancel", () => {}], ["Use these", () => { item.o = o; if (title.trim()) item.title = title.trim(); else delete item.title; done(); }, "main"]]);
+}
+const CATALOG = [["To track", ["number", "own", "watch", "bird", "note"]], ["Around you", ["coming", "close", "notable"]], ["Now", ["overview", "recent", "top", "newest", "movers", "families", "rare", "review"]], ["Looking ahead", ["likely", "outlook"]],
+  ["Time and seasons", ["timeline", "species_time", "hours", "activity", "dayhour", "dawn", "calendar", "seasonality", "phenology"]], ["The long run", ["accumulation", "years", "diversity", "records", "onthisday", "nodes"]]];
+function addWidget(add) {
+  const d = dialog("Add a card", h("div", { class: "stack", style: "gap:16px" }, CATALOG.map(([group, keys]) => h("div", {}, h("h3", { style: "margin-bottom:7px" }, group), h("div", { class: "catalog" }, keys.map((k) => { const w = WIDGETS[k]; return h("button", { type: "button", onclick: () => {
     d.close();
     const item = { w: k, size: w.size, o: {} };
-    if (k === "bird") { const s = await pickSpecies("Which bird?"); if (!s) return; Object.assign(item.o, s, { extra: undefined }); }
-    b.widgets.push(item);
-    draw();
-    document.querySelector(".grid > .card:last-child")?.scrollIntoView({ behavior: "smooth", block: "center" });
-  } }, h("b", {}, w.name), h("small", {}, w.about)))));
+    // the ones that say nothing until something is chosen ask right away
+    if (["number", "own", "watch", "bird", "note"].includes(k)) widgetOptions(item, () => add(item)); else add(item);
+  } }, h("b", {}, w.name), h("small", {}, w.about)); }))))));
   d.style.width = "min(860px, calc(100vw - 24px))";
 }
+
+// ------------------------------------------------------------------ around you
+Pages.nearby = (view) => {
+  const box = h("div", { class: "stack", style: "gap:18px" });
+  const look = doing(async () => { await api("nearby", {}); App.poll(300); });
+  const keyBox = (sub) => {
+    const input = h("input", { type: "password", autocomplete: "off", placeholder: App.boot.settings.has_ebird_key ? "Saved. Type to replace it" : "Your eBird key", "aria-label": "eBird key" });
+    return h("div", { class: "stack" }, sub && h("p", { class: "small muted" }, "Birders' sightings, from the Cornell Lab. Sign in at ", h("a", { href: "https://ebird.org/api/keygen", target: "_blank", rel: "noreferrer" }, "ebird.org/api/keygen"), " to get a free key for yourself, for personal, non-commercial use."),
+      h("div", { class: "row" }, h("div", { class: "grow" }, input), btn("Save the key", doing(async () => { if (!input.value.trim()) throw new Error("Paste the key first."); App.boot.settings = (await api("settings", { ebird_key: input.value })).settings; await api("nearby", {}); App.poll(300); toast("Saved. Asking eBird now"); }), "", "save"),
+        App.boot.settings.has_ebird_key && btn("Remove it", doing(async () => { App.boot.settings = (await api("settings", { ebird_key: "" })).settings; App.go(true); }), "ghost")));
+  };
+  view.append(head("Around you", "Which birds are on their way to you, and what others near you are hearing and seeing."), box);
+  ask("nearby").then((d) => {
+    if (!d.place) return box.append(empty("Your node has no location yet.", h("a", { class: "btn sm", href: "#/nodes", style: "margin-top:10px" }, "Set it under Nodes")));
+    if (!d.saved) return box.append(h("section", { class: "card", style: "max-width:760px" }, h("h2", {}, "Look around you"),
+      h("p", { class: "muted" }, "BirdWeather collects what thousands of public sound stations hear, many of them BirdNET-Pis. Roost compares the weeks to see which birds are moving north or south, and lists what was heard near you."),
+      h("p", { class: "small muted" }, "This needs the internet, twice a day while Roost is open. Only a rough place is sent (rounded to about 11 km), and nothing about your detections. You can switch it off in Settings."),
+      h("div", {}, btn("Look around me", look, "main", "compass")), h("h3", { style: "margin-top:6px" }, "Add eBird (optional)"), keyBox(true)));
+    const by = (...st) => d.moving.filter((r) => st.includes(r.state)), grid = h("div", { class: "grid" });
+    const add = (o, rows, none, make = moveList) => { const c = card(o); grid.append(c); c.show((b) => b.append(rows.length ? make(rows) : empty(none))); };
+    box.append(h("div", { class: "row" }, h("span", { class: "small muted grow" }, `${d.stations.reduce((a, n) => a + n, 0).toLocaleString()} sound stations compared, ${plural(d.near, "station")} within about ${dist(50)} of you. Updated ${ago(d.fetched)}.`), App.boot.demo ? null : btn("Look again", look, "sm", "sync")), grid);
+    if (d.thin) grid.append(h("section", { class: "card w12" }, empty("There are too few sound stations in your part of the world to see birds moving.")));
+    else {
+      add({ title: "Heading your way", sub: "The cells run from far north to far south: the brighter, the more it is heard there this week. The outlined one is around you.", cls: "w6" }, by("coming"), "Nothing on its way at the moment. Migration runs from about February to June and August to December.");
+      add({ title: "In your region now", sub: "On the move and heard around you, but not lately at your place", cls: "w6" }, by("around"), "Nothing you're missing.");
+    }
+    add({ title: "Near you, not heard by you", sub: `Within about ${dist(50)} in the last week${d.ebird ? " (eBird: two weeks)" : ""}, and not at your place for a month`, cls: "w6" }, d.close.slice(0, 20), d.near ? "Your nodes heard everything the others did." : "No sound station near you is on BirdWeather.", closeList);
+    const w = widgetCard({ w: "notable", size: 6, o: { n: 15 } }, []);
+    if (d.ebird) grid.append(w); else { const c = card({ title: "Unusual sightings, from eBird", cls: "w6" }); grid.append(c); c.show((b) => b.append(keyBox(true))); }
+    if (by("here", "leaving").length) add({ title: "On the move, and with you", sub: "Migrants you heard in the last ten days", cls: "w12" }, by("here", "leaving"), "");
+    if (d.moving.length) {
+      const c = card({ title: "Follow a bird", cls: "w12" }), pick = choose(d.moving[0].sci, d.moving.map((r) => [r.sci, `${r.com} (${MOVES[r.state].toLowerCase()})`]), { "aria-label": "Bird", onchange: () => show() });
+      const show = () => { const r = d.moving.find((x) => x.sci === pick.value); c.setSub("Detections per station and day, week by week"); c.show((b) => { b.append(h("div", { class: "row", style: "margin-bottom:12px" }, pick, h("span", { class: "small muted" }, moveText(r))));
+        Charts.heat(b, { rows: BELT.map((name, i) => ({ name: i === 2 ? name : `${name} (${dist(Math.min(...d.belts[i].map(Math.abs)))}+)`, cells: r.belts.map((x) => x[i]) })), cols: d.weeks, fmtCol: (x) => shortDate(x.from), tipCol: (x) => `Week of ${fmtDate(x.from)}`, fmt: (v) => (v === null ? "too few stations" : `${v.toFixed(v < 1 ? 2 : 1)} a day`), cell: 30, need: 56, nameW: 190 }); },
+      () => ({ cols: ["Week of", ...BELT], rows: d.weeks.map((x, i) => [fmtDate(x.from), ...r.belts[i]]) })); };
+      grid.append(c); show();
+    }
+    box.append(h("p", { class: "small dim", style: "max-width:85ch" }, `How it is worked out: the detections per station in five belts, each about ${dist(333)} deep and 10 degrees of longitude wide, compared over five weeks and with the same weeks last year. It knows nothing about the weather. Sound stations make mistakes too, so one station alone is marked as unsure.`), credit(d));
+  }).catch((e) => box.append(empty(e.message)));
+};
 
 // ------------------------------------------------------------------ species
 Pages.species = (view, sci) => {
@@ -96,7 +222,13 @@ async function speciesPage(view, sci) {
   view.append(h("p", { class: "dim" }, "…"));
   let d, rare, fc;
   try { [d, rare, fc] = await Promise.all([ask("detail", { sci }), ask("rarity", { period: "all" }).catch(() => null), ask("forecast").catch(() => null)]); } catch (e) { put(view, empty(e.message)); return; }
-  if (!d.com) { put(view, head(sci, "This bird isn't in your detections."), h("a", { class: "btn", href: "#/species", style: "justify-self:start" }, "All species")); return; }
+  if (!d.com) {
+    const near = await ask("nearby").catch(() => ({})), move = near.moving?.find((x) => x.sci === sci), spot = near.close?.find((x) => x.sci === sci) || near.notable?.find((x) => x.sci === sci), name = move?.com || spot?.com || sci;
+    put(view, head(name, "You haven't recorded this bird."), h("section", { class: "card", style: "max-width:720px" }, h("div", { class: "row", style: "align-items:start;gap:16px" }, pic(sci, name, "m"), h("div", { class: "grow stack" }, h("p", { class: "dim" }, h("i", {}, sci)), move && h("p", {}, moveText(move)), spot?.by && h("p", {}, closeText(spot) + "."),
+      h("div", { class: "row" }, h("a", { class: "chip", href: "https://www.allaboutbirds.org/guide/" + name.replace(/'/g, "").replace(/ /g, "_"), target: "_blank", rel: "noreferrer" }, "All About Birds"), h("a", { class: "chip", href: "https://xeno-canto.org/species/" + sci.replace(" ", "-"), target: "_blank", rel: "noreferrer" }, "xeno-canto"))))),
+      h("div", { class: "row" }, h("a", { class: "btn", href: "#/nearby" }, "Around you"), h("a", { class: "btn", href: "#/species" }, "All species")));
+    return;
+  }
   const r = rare?.rows.find((x) => x.sci === sci), f = fc?.rows?.find((x) => x.sci === sci), p = App.boot.pictures[sci], T = d.taxon;
   const own = h("input", { type: "file", accept: "image/*", class: "hide", onchange: async () => { try { await api("photo/" + encodeURIComponent(sci), own.files[0], true); await App.refresh(); } catch (e) { oops(e); } } });
   const k = (v, n, s) => h("div", { class: "kpi" }, h("b", {}, v), h("span", {}, n), s && h("small", {}, s));
@@ -247,31 +379,25 @@ function ruleDialog() {
 Pages.trends = (view) => {
   view.append(head("Trends", "How the site changes: through the day, the seasons and the years."), widgetGrid(["timeline", 6], ["species_time", 6], ["movers", 6], ["dayhour", 6], ["seasonality", 12], ["phenology", 12], ["dawn", 6], ["diversity", 6], ["accumulation", 6], ["years", 6], ["calendar", 12], ["records", 6], ["onthisday", 6]));
 };
-const exploreState = { birds: [], metric: "n", bucket: "week", split: "" };
-const METRICS = [["n", "Detections"], ["rate", "Detections per listening day"], ["days", "Share of days heard"], ["species", "Number of species"], ["conf", "Average confidence"]];
+const exploreState = { birds: [], metric: "n", bucket: "week", split: "", view: "line" };
 Pages.explore = (view) => {
-  const st = exploreState, birds = h("div", { class: "row" }), c = card({ title: "Result", cls: "w12" });
+  const st = exploreState, birds = h("div", { class: "row" }), c = card({ title: "Result", cls: "w12", fixed: true });
   const run = () => {
-    put(birds, ...st.birds.map((b, i) => h("span", { class: "chip", "aria-pressed": "true" }, b.com, h("button", { type: "button", class: "bird-link", "aria-label": `Leave out ${b.com}`, onclick: () => { st.birds.splice(i, 1); run(); } }, "×"))), st.birds.length < 8 ? btn(st.birds.length ? "Add a bird" : "All birds together. Choose birds", async () => { const s = await pickSpecies("Which bird?"); if (s && !st.birds.some((b) => b.sci === s.sci)) { st.birds.push({ sci: s.sci, com: s.com }); run(); } }, "sm", "plus") : "");
-    const unit = st.metric === "days" || st.metric === "conf" ? (v) => `${Math.round(v)}%` : st.metric === "rate" ? (v) => v.toFixed(1) : undefined;
-    const name = (s) => [st.birds.length > 1 || !s.split ? s.com : "", s.split === null ? "" : st.split === "node" ? node(s.split).name : s.split].filter((x) => x !== "").join(", ");
+    put(birds, st.birds.map((b, i) => h("span", { class: "chip", "aria-pressed": "true" }, b.com, h("button", { type: "button", class: "bird-link", "aria-label": `Leave out ${b.com}`, onclick: () => { st.birds.splice(i, 1); run(); } }, "×"))), st.birds.length < 8 ? btn(st.birds.length ? "Add a bird" : "Choose birds", async () => { const s = await pickSpecies("Which bird?"); if (s && !st.birds.some((b) => b.sci === s.sci)) { st.birds.push({ sci: s.sci, com: s.com }); run(); } }, "sm", "plus") : null, !st.birds.length && h("span", { class: "small dim" }, "All birds together"));
     c.setSub(`${METRICS.find(([k]) => k === st.metric)[1]}. Gaps are times when no node was listening.`);
-    fill(c, ask("explore", { birds: st.birds.map((b) => b.sci).join("|"), metric: st.metric, bucket: st.bucket, split: st.split }), (b, d) => {
-      if (!d.series.length) return b.append(empty("Nothing was heard in this period. Try a longer one."));
-      if (d.series.length > 8) b.append(h("p", { class: "small dim" }, `Showing the first 8 of ${d.series.length} lines; the table has them all.`));
-      const col = (s, i) => (st.split === "node" && st.birds.length < 2 ? nodeColor(s.split) : Charts.SERIES[i]);
-      Charts.lines(b, { x: d.x, height: 360, fmtX: xName(d.bucket), fmtTip: xLong(d.bucket), fmtY: unit, series: d.series.slice(0, 8).map((s, i) => ({ name: name(s), y: s.y, color: col(s, i) })) });
-    }, (d) => ({ cols: ["", ...d.series.map(name)], rows: d.x.map((x, i) => [xLong(d.bucket)(x), ...d.series.map((s) => s.y[i])]) }));
+    fill(c, askExplore(st), (b, d) => exploreChart(b, d, st, null, 360), (d) => exploreTable(d, st));
   };
   const sel = (k, opts, title) => field(title, choose(st[k], opts, { onchange: (e) => { st[k] = e.target.value; run(); } }));
-  view.append(head("Explore", "Ask your own question of the history. The period, nodes and confidence at the top apply.", h("a", { class: "btn", href: "/api/export.csv?" + params(App.scope()), download: "" }, icon("save"), "Export detections")),
-    h("section", { class: "card" }, birds, h("div", { class: "fields" }, sel("metric", METRICS, "Measure"), sel("bucket", [["hour", "Hour by hour"], ["day", "Day by day"], ["week", "Week by week"], ["month", "Month by month"], ["year", "Year by year"], ["hod", "Hour of the day"], ["woy", "Week of the year"], ["moy", "Month of the year"]], "Along"), sel("split", [["", "One line"], ["year", "One line per year"], ["node", "One line per node"]], "Split"))), h("div", { class: "grid" }, c));
+  view.append(head("Explore", "Ask your own question of the history. The period, nodes and confidence at the top apply.",
+    btn("Put on the dashboard", doing(async () => { const f = App.filter; await pinTo({ w: "own", size: 6, o: { ...structuredClone(st), ...(f.period !== "custom" ? { period: f.period } : {}) } }); }), "", "plus"),
+    h("a", { class: "btn", href: "/api/export.csv?" + params(App.scope()), download: "" }, icon("save"), "Export detections")),
+    h("section", { class: "card" }, birds, h("div", { class: "fields" }, sel("metric", METRICS, "Measure"), sel("bucket", ALONG, "Along"), sel("split", SPLITS, "Split"), sel("view", Object.entries(WIDGETS.own.views), "Shown as"))), h("div", { class: "grid" }, c));
   run();
 };
 
 // ------------------------------------------------------------------ forecast
 Pages.forecast = (view) => {
-  view.append(head("Forecast", "The next two weeks, worked out from this site's own history."), widgetGrid(["outlook", 12]));
+  view.append(head("Forecast", "The next two weeks, worked out from this site's own history, and from what is moving around you."), widgetGrid(["coming", 6], ["close", 6], ["outlook", 12]));
   const grid = h("div", { class: "grid" }), c = card({ title: "Chance of hearing each bird", cls: "w8" }), back = card({ title: "Expected back", sub: "Birds with an arrival around now in earlier years", cls: "w4" }), could = card({ title: "Not on your list yet", sub: "Often reported in the state, never heard here", cls: "w4" }), test = card({ title: "How good is this?", sub: "Tested on days that already happened", cls: "w8" });
   view.append(grid);
   grid.append(c, back, test, could);
@@ -294,7 +420,7 @@ Pages.forecast = (view) => {
 
 // ------------------------------------------------------------------ rare birds
 Pages.rare = (view) => {
-  const list = card({ title: "Ranking", cls: "w12" }), plot = card({ title: "Rarity against evidence", sub: "Top right: finds. Top left: listen before you count them.", cls: "w8" }), how = h("section", { class: "card w4" }, h("h2", {}, "How the scores work"));
+  const list = card({ title: "Ranking", cls: "w12" }), plot = card({ title: "Rarity against evidence", sub: "Top right: finds. Top left: listen before you count them.", cls: "w8" }), how = card({ title: "How the scores work", cls: "w4" });
   view.append(head("Rare birds", "How unusual each bird is, and how well the detections back it up."), h("div", { class: "grid" }, plot, how, list));
   const data = ask("rarity", { period: "all" });
   const color = (r) => (r.rarity < 40 ? Charts.SERIES[0] : r.evidence >= 60 ? Charts.SERIES[2] : Charts.SERIES[1]);
@@ -303,8 +429,8 @@ Pages.rare = (view) => {
     b.append(h("div", { class: "legend" }, [["Everyday or uncommon", 0], ["Looks like a real find", 2], ["Listen first", 1]].map(([t, i]) => h("span", {}, h("i", { class: "dot", style: `background:${Charts.SERIES[i]}` }), t))));
     Charts.scatter(b, { points: d.rows.map((r) => ({ x: r.evidence, y: r.rarity, name: r.com, color: color(r), named: r.rarity >= 40, onPick: goBird(r.sci), tip: [{ name: "Rarity", value: `${r.rarity} (${r.tier.toLowerCase()})` }, { name: "Evidence", value: r.evidence }, { name: "Detections", value: r.n.toLocaleString() }, { name: r.verdict }] })), xName: "Evidence", yName: "Rarity" });
   }, (d) => ({ cols: ["Bird", "Rarity", "Evidence", "Detections", "Verdict"], rows: d.rows.map((r) => [r.com, r.rarity, r.evidence, r.n, r.verdict]) }));
-  data.then((d) => how.append(h("div", { class: "stack small muted" }, h("p", {}, h("b", {}, "Rarity"), ` compares the bird with others by ${d.basis}, how few days it was heard here, its ABA code, and the time of year if you fetched area history.`), h("p", {}, h("b", {}, "Evidence"), " looks at the best confidence, the number of detections and days, and whether two nodes heard it. Confirming a bird sets it to 100."), h("p", {}, "BirdNET always names its best guess, so a bird that shouldn't be here is more often a mix-up than a find. That's why there are two numbers."),
-    h("div", { class: "row" }, h("a", { class: "btn sm", href: "#/review" }, "Review the doubtful ones"), h("a", { class: "btn sm", href: "#/history/area" }, "Get area history"))))).catch(() => {});
+  fill(how, data, (b, d) => b.append(h("div", { class: "stack small muted" }, h("p", {}, h("b", {}, "Rarity"), ` compares the bird with others by ${d.basis}, how few days it was heard here, its ABA code, and the time of year if you fetched area history.`), h("p", {}, h("b", {}, "Evidence"), " looks at the best confidence, the number of detections and days, whether two nodes heard it, and whether others near you reported it lately (Around you). Confirming a bird sets it to 100."), h("p", {}, "BirdNET always names its best guess, so a bird that shouldn't be here is more often a mix-up than a find. That's why there are two numbers."),
+    h("div", { class: "row" }, h("a", { class: "btn sm", href: "#/review" }, "Review the doubtful ones"), h("a", { class: "btn sm", href: "#/history/area" }, "Get area history")))));
   fill(list, data, (b, d) => b.append(...d.rows.slice(0, 40).map((r) => h("div", { class: "rare" }, pic(r.sci, r.com, "m"), h("div", { style: "min-width:0" }, birdLink(r.sci, r.com), h("div", { class: "small dim" }, `${plural(r.n, "detection")} · best ${pct(r.best)} · last ${shortDate(r.last)}`)), h("div", {}, h("div", { class: "small" }, `Rarity ${r.rarity}`), h("div", { class: "meter" }, h("i", { style: `width:${r.rarity}%;background:${color(r)}` }))), h("div", {}, h("div", { class: "small" }, `Evidence ${r.evidence}`), h("div", { class: "meter" }, h("i", { style: `width:${r.evidence}%;background:var(--ink-3)` }))), h("div", { class: "small muted" }, h("b", { style: "display:block;color:var(--ink)" }, r.verdict), [...r.reasons.slice(0, 2), ...r.doubts.slice(0, 1)].join(" · "))))));
 };
 
@@ -321,7 +447,7 @@ Pages.history = (view, tab) => {
     try {
       const d = await ask("twins", { date: when.value, season: season.checked ? 1 : "" });
       if (!when.value) when.value = d.date;
-      const mine = card({ title: fmtDate(d.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }), sub: `${d.species.length} species`, cls: "w4" }), list = card({ title: "Its twins", sub: "The days with the most similar birds, and how much of each. The week around it is left out.", cls: "w8" }), line = card({ title: "Likeness through time", sub: "The closest day of each month, 100% would be the same day", cls: "w12" });
+      const mine = card({ key: "The day itself", title: fmtDate(d.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }), sub: `${d.species.length} species`, cls: "w4" }), list = card({ title: "Its twins", sub: "The days with the most similar birds, and how much of each. The week around it is left out.", cls: "w8" }), line = card({ title: "Likeness through time", sub: "The closest day of each month, 100% would be the same day", cls: "w12" });
       mine.show((b) => Charts.bars(b, d.species.slice(0, 14).map((s) => ({ name: s.com, value: s.n, onPick: goBird(s.sci) }))));
       list.show((b) => b.append(...(d.twins.length ? d.twins.map((t) => h("div", { class: "item", style: "align-items:start" }, h("b", { class: "num", style: "font-size:19px;min-width:54px" }, pct(t.score)), h("div", { class: "grow" }, h("button", { type: "button", class: "bird-link", onclick: () => goDay(t.date) }, fmtDate(t.date, { weekday: "short", day: "numeric", month: "long", year: "numeric" })), h("p", { class: "small muted", style: "white-space:normal" }, `${t.both} of ${t.species} species the same.`, t.only_then.length ? ` Only then: ${t.only_then.slice(0, 4).join(", ")}.` : "", t.only_now.length ? ` Only now: ${t.only_now.slice(0, 4).join(", ")}.` : ""), t.next.length ? h("p", { class: "small dim", style: "white-space:normal" }, `New in the week after it: ${t.next.map((n) => n.com).join(", ")}.`) : null))) : [empty("No other day to compare with yet.")])));
       line.show((b) => Charts.lines(b, { x: d.months.map((m) => m[0]), series: [{ name: "Closest day", y: d.months.map((m) => m[1] * 100) }], fmtX: xName("month"), fmtTip: xLong("month"), fmtY: (v) => `${Math.round(v)}%`, area: true, height: 170 }), () => ({ cols: ["Month", "Likeness"], rows: d.months.map((m) => [xLong("month")(m[0]), pct(m[1])]) }));
@@ -338,7 +464,7 @@ function areaPage(box) {
   const get = doing(async () => { show(await api("area", { sci: areaBird.sci, km: areaKm })); await App.refresh(false); });
   const show = (d) => {
     if (!d.saved) return put(out, h("section", { class: "card w12" }, h("p", {}, `Not fetched yet for ${areaBird.com}.`), h("p", { class: "small muted" }, "This asks GBIF, the public archive of bird records (eBird's included), once. Only a rough box around your nodes is sent, not their location. The answer is kept for offline use."), h("div", {}, btn("Get it from GBIF", get, "main", "save"))));
-    const y = card({ title: `${areaBird.com} in the area`, cls: "w8" }), m = card({ title: "Its calendar in the area", sub: "Per 10,000 bird reports, by month", cls: "w4" }), n = card({ title: "Reports per year", sub: "The raw numbers. They mostly show how many people were reporting.", cls: "w12" }), t = d.trend;
+    const y = card({ key: "The bird in the area", title: `${areaBird.com} in the area`, cls: "w8" }), m = card({ title: "Its calendar in the area", sub: "Per 10,000 bird reports, by month", cls: "w4" }), n = card({ title: "Reports per year", sub: "The raw numbers. They mostly show how many people were reporting.", cls: "w12" }), t = d.trend;
     y.setSub("Per 10,000 reports of any bird, so that more birders don't look like more birds. Years with under 200 reports are left out.");
     y.show((b) => { if (t) b.append(h("p", { class: "muted", style: "margin-bottom:8px" }, t.clear ? `${t.percent > 0 ? "Up" : "Down"} about ${Math.abs(t.percent).toFixed(1)}% a year from ${t.from} to ${t.to}.` : `No clear change from ${t.from} to ${t.to}.`)); d.years.some((r) => r.per10k !== null) ? Charts.lines(b, { x: d.years.map((r) => r.year), series: [{ name: "Per 10,000 reports", y: d.years.map((r) => r.per10k) }], height: 240 }) : b.append(empty("Too few reports in this area. Try a larger distance.")); }, () => ({ cols: ["Year", "Reports", "All birds", "Per 10,000"], rows: d.years.map((r) => [String(r.year), r.n, r.all, r.per10k]) }));
     m.show((b) => Charts.columns(b, { x: MONTHS, series: [{ name: "Per 10,000 reports", y: d.months }], height: 200, need: 30 }));
@@ -436,6 +562,8 @@ Pages.settings = (view) => {
     box("Syncing", null, h("div", { class: "fields" }, field("The Sync button brings", choose(S.sync_period, SYNCS.slice(0, 6), { onchange: save("sync_period") })), field("Sync by itself", choose(S.auto_sync, [[0, "Only when I press the button"], [15, "Every 15 minutes"], [60, "Every hour"], [360, "Every 6 hours"], [1440, "Once a day"]], { onchange: save("auto_sync", Number) }), "While Roost is running. Brings what is new since the last sync."),
       field("Deleted on the node", choose(S.on_deleted, [["mirror", "Delete it here too"], ["keep", "Keep it here"]], { onchange: save("on_deleted") }), "For single detections you delete in BirdNET-Pi. Offloaded ones, and a node that was wiped, never delete anything here."), field("Corrections", choose(S.push_mode, [["ask", "Write when I say so"], ["auto", "Write straight away"]], { onchange: save("push_mode") })))),
     box("This place", null, h("div", { class: "fields" }, field("Name", text(S.site_name, { onchange: save("site_name") })), field("State or province", choose(S.state, [["", App.boot.home_state && !S.state ? `From the nodes: ${App.boot.states[App.boot.home_state]}` : "From the nodes' location"], ...Object.entries(App.boot.states).sort((a, b) => a[1].localeCompare(b[1]))], { onchange: save("state") }), "Used by the rarity score")), tick("clock24", "24-hour clock")),
+    box("Around you", "Which birds are heading your way, and what was heard and seen near you.", tick("nearby", "Look at BirdWeather and eBird twice a day while Roost is open"), h("p", { class: "small muted" }, S.has_ebird_key ? "Your eBird key is saved. " : "Sightings from eBird need your own free key. ", h("a", { href: "#/nearby" }, S.has_ebird_key ? "Change it under Around you" : "Add it under Around you")), h("div", { class: "fields" }, field("Distances in", choose(S.units, [["", "The usual here"], ["mi", "Miles"], ["km", "Kilometres"]], { onchange: save("units") })))),
+    showBox(),
     box("Not birds", "BirdNET also hears these. They are left out of every page. One per line, as BirdNET names them.", (() => { const t = h("textarea", { rows: 7, "aria-label": "Names to leave out", onchange: save("ignore", (v) => v.split("\n").map((x) => x.trim()).filter(Boolean)) }); t.value = S.ignore.join("\n"); return t; })()),
     box("On this computer", null, h("p", { class: "small muted", id: "where" }, `Everything is in ${App.boot.data_dir}. Back up that folder to back up Roost. The nodes' passwords are in there too, readable by anyone who can open your files.`), field("Archive folder", text(S.archive_dir, { placeholder: App.boot.archive_dir, onchange: save("archive_dir", (v) => v.trim()) }), "Where offloaded clips go, for example an external drive. Move existing clips over yourself."), tick("online", "Get bird pictures from Wikipedia"), h("div", { class: "row" }, btn("Get all missing pictures now", doing(async () => { const r = await api("pictures", {}); toast(r.waiting ? `Getting ${plural(r.waiting, "picture")} in the background` : "All pictures are here"); App.poll(500); }), "sm"), h("a", { class: "btn sm", href: "/api/export.csv?period=all", download: "" }, "Export everything as CSV")))));
   const showUpdate = (u) => put(up, ...[h("p", {}, `Version ${u.version}`, u.newer ? h("span", { class: "badge good", style: "margin-left:8px" }, `${u.latest} is out`) : u.latest && !u.error ? h("span", { class: "badge", style: "margin-left:8px" }, "Up to date") : null), u.newer && u.notes && h("details", { open: true }, h("summary", {}, "What's new"), h("div", { class: "small muted", style: "white-space:pre-wrap" }, u.notes)),
@@ -444,6 +572,20 @@ Pages.settings = (view) => {
     h("p", { class: "small dim" }, "Gets the latest version from your GitHub repository, tests it, and restarts. If it won't run, the earlier one is put back. Your data isn't touched."), tick("check_updates", "Look for updates when Roost starts")].filter(Boolean));
   api("update").then(showUpdate).catch(oops);
 };
+/** What can be switched off when it isn't wanted. */
+function showBox() {
+  const el = h("section", { class: "card w6" }), draw = () => {
+    const tick = (k, name) => h("label", { class: "check" }, h("input", { type: "checkbox", checked: !isHidden(k), onchange: doing(async (e) => { await setHidden(k, !e.target.checked); App.frame(); draw(); }) }), name);
+    const cards = App.boot.settings.hidden.filter((k) => k.startsWith("card:")), group = (name, list) => h("div", {}, h("h3", { style: "margin-bottom:7px" }, name), h("div", { class: "ticks" }, list.map(([k, t]) => tick(k, t))));
+    put(el, h("div", {}, h("h2", {}, "What you want to see"), h("p", { class: "small muted" }, "Untick what you don't need. Nothing is deleted, and it can come back any time. Cards on the pages can be hidden with their eye button, and dashboards have their own Edit button.")),
+      group("Pages", PAGES.filter(([k]) => k && k !== "settings").map(([k, t]) => ["page:" + k, t])),
+      group("Elsewhere", [["bar:period", "Period buttons at the top"], ["bar:nodes", "Node buttons at the top"], ["bar:conf", "Confidence filter at the top"], ["show:pics", "Bird pictures"], ["show:notices", "Reminders about days that aren't synced"]]),
+      cards.length ? h("div", {}, h("h3", { style: "margin-bottom:4px" }, "Hidden cards"), h("div", { class: "list" }, cards.map((k) => h("div", { class: "item" }, h("span", { class: "grow" }, k.slice(5).replace("/", ": ")), btn("Show again", doing(async () => { await setHidden(k, false); draw(); }), "sm"))))) : null,
+      App.boot.settings.hidden.length ? h("div", {}, btn("Show everything", doing(async () => { App.boot.settings = (await api("settings", { hidden: [] })).settings; App.frame(); draw(); }), "sm")) : null);
+  };
+  draw();
+  return el;
+}
 async function waitForRestart(old) {
   const t = Date.now();
   let away = false;

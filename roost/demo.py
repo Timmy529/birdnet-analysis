@@ -6,7 +6,7 @@ import sqlite3
 import struct
 import wave
 
-from . import pi_helper, taxa
+from . import area, nearby, pi_helper, taxa
 
 # scientific, common, birds per day in season, hours it is active, season (first, last day of the year), usual confidence
 BIRDS = [
@@ -105,6 +105,44 @@ def make_node(folder, rows):
     (folder / "labels.txt").write_text("\n".join(f"{b[0]}_{b[1]}" for b in names) + "\n", encoding="utf-8")
 
 
+# scientific, common, where its crowd is now (km north of the site; the season decides which side), km it moves a week
+MOVERS = [("Sphyrapicus varius", "Yellow-bellied Sapsucker", 380, 130), ("Setophaga palmarum", "Palm Warbler", 250, 170), ("Regulus calendula", "Ruby-crowned Kinglet", 420, 110),
+          ("Sayornis phoebe", "Eastern Phoebe", 60, 120), ("Zonotrichia leucophrys", "White-crowned Sparrow", 30, 140), ("Junco hyemalis", "Dark-eyed Junco", 40, 90),
+          ("Geothlypis trichas", "Common Yellowthroat", -420, 150)]
+
+
+def surroundings(store, now, rnd):
+    """What BirdWeather and eBird might have said about the neighbourhood."""
+    today = now.date()
+    side = 1 if today.month >= 7 or today.month == 1 else -1
+    mid = [(lo + hi) / 2 * nearby.KM for lo, hi in nearby.BELTS]
+    stations = [160, 540, 620, 290, 120]
+
+    def crowd(centre):
+        return [int(9 * n * math.exp(-((m - centre) / 260) ** 2) * rnd.uniform(.9, 1.1)) for m, n in zip(mid, stations)]
+    weeks, usual = [], []
+    for k in range(nearby.WEEKS):
+        last = today - dt.timedelta(days=7 * k + 1)
+        weeks.append({"from": str(last - dt.timedelta(days=6)), "to": str(last), "stations": stations,
+                      "species": {s: [c, crowd(side * (at + k * speed))] for s, c, at, speed in MOVERS}})
+    for k in range(-1, nearby.WEEKS):
+        usual.append({"from": str(today + dt.timedelta(days=7 * k)), "stations": stations[2],
+                      "species": {s: crowd(side * (at - k * speed))[2] for s, c, at, speed in MOVERS}})
+
+    def near(i, n, before, km, way, at):
+        return {"id": str(i), "com": "", "n": n, "before": before, "km": km, "way": way, "at": at, "last": str(now - dt.timedelta(hours=5 * i + 3))[:16]}
+    close = {"Spizella pusilla": ("Field Sparrow", near(1, 64, 0, 12, "west", 3)), "Asio flammeus": ("Short-eared Owl", near(2, 9, 0, 31, "north", 1)),
+             "Falco sparverius": ("American Kestrel", near(3, 41, 38, 8, "southeast", 4)), "Zonotrichia leucophrys": ("White-crowned Sparrow", near(4, 118, 70, 17, "north", 6))}
+
+    def seen(com, days, km, way, spot, places, checked):
+        return {"com": com, "last": str(now - dt.timedelta(days=days))[:16], "km": km, "way": way, "spot": spot, "places": places, "checked": checked}
+    area.save(store, "around", {"lat": 40.0, "lon": -83.0, "day": str(today), "weeks": weeks, "usual": usual,
+              "close": {"stations": 21, "where": "", "from": "", "to": "", "species": {k: dict(v, com=c) for k, (c, v) in close.items()}},
+              "ebird": {"notable": {"Bubo scandiacus": seen("Snowy Owl", 2, 38, "north", "Old airfield", 1, True), "Asio flammeus": seen("Short-eared Owl", 1, 29, "north", "Prairie reserve", 3, False)},
+                        "recent": {"Falco sparverius": seen("American Kestrel", 1, 6, "southeast", "Mill Road", 9, True), "Megaceryle alcyon": seen("Belted Kingfisher", 3, 4, "east", "Mill Pond", 5, True)}}})
+    store.set({"nearby": True})
+
+
 def fill(store, days=560, light=False, seed=7):
     from . import work
     rnd, now = random.Random(seed), dt.datetime.now().replace(microsecond=0)
@@ -138,3 +176,4 @@ def fill(store, days=560, light=False, seed=7):
         node = store.save_node({"name": name, "kind": "file", "db_path": str(folder / "birds.db"), "lat": lat, "lon": lon})
         a, b = work.period(store, store.node(node), "all")
         work.sync_node(store, store.node(node), a, b)
+    surroundings(store, now, rnd)

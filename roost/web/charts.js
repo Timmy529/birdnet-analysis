@@ -295,6 +295,25 @@ const Charts = (() => {
     }, label);
   }
 
+  /** The hours of a day as a clock: midnight on top, longer spokes are busier hours. */
+  function clock(parent, { values, height = 260, fmtHour, name = "Detections", label }) {
+    const top = Math.max(...values, 1);
+    return holder(parent, (W) => {
+      const svg = el("svg", { height, viewBox: `0 0 ${W} ${height}` }), cx = W / 2, cy = height / 2, R = Math.min(W, height) / 2 - 18, r0 = R * 0.26;
+      const at = (a, r) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+      for (const f of [0.5, 1]) svg.append(el("circle", { cx, cy, r: r0 + (R - r0) * f, fill: "none", class: "grid-line" }));
+      values.forEach((v, i) => {
+        const a = (i / 24) * 2 * Math.PI + 0.025, b = ((i + 1) / 24) * 2 * Math.PI - 0.025, wedge = (r) => `M${at(a, r0)}L${at(a, r)}A${r},${r} 0 0 1 ${at(b, r)}L${at(b, r0)}A${r0},${r0} 0 0 0 ${at(a, r0)}Z`;
+        if (v) svg.append(el("path", { d: wedge(r0 + Math.max(2, (R - r0) * (v / top))), fill: SERIES[0] }));
+        const hit = el("path", { d: wedge(R), fill: "transparent" });
+        hit.addEventListener("pointermove", (ev) => showTip(ev, `${fmtHour(i)} to ${fmtHour((i + 1) % 24)}`, [{ name, value: v.toLocaleString() }]));
+        svg.append(hit);
+      });
+      for (const i of [0, 6, 12, 18]) { const [x, y] = at((i / 24) * 2 * Math.PI, R + 10); svg.append(Object.assign(el("text", { x, y: y + 4, "text-anchor": i === 6 ? "start" : i === 18 ? "end" : "middle" }), { textContent: fmtHour(i) })); }
+      return svg;
+    }, label);
+  }
+
   /** Rarity against evidence: points [{x, y, name, color, tip, onPick}], both 0-100. */
   function scatter(parent, { points, height = 340, xName, yName, corners = [], label }) {
     return holder(parent, (W) => {
@@ -331,5 +350,5 @@ const Charts = (() => {
     svg.append(el("path", { d: `M${at(0)},${h - 2}L${pts.join("L")}L${at(values.length - 1)},${h - 2}Z`, fill: color, opacity: 0.16 }), el("path", { d: "M" + pts.join("L"), fill: "none", stroke: color, "stroke-width": 1.5, "stroke-linejoin": "round" }));
     return svg;
   }
-  return { columns, lines, bars, heat, calendar, spans, scatter, spark, compact, SERIES, RAMP, showTip, hideTip, isoDay };
+  return { columns, lines, bars, clock, heat, calendar, spans, scatter, spark, compact, SERIES, RAMP, showTip, hideTip, isoDay };
 })();

@@ -71,6 +71,10 @@ DEFAULTS = {
     "check_updates": True,
     "archive_dir": "",
     "clock24": False,
+    "units": "",                    # "km" or "mi"; empty: as usual where the browser is from
+    "nearby": False,                # look at BirdWeather (and eBird, with a key) twice a day
+    "ebird_key": "",
+    "hidden": [],                   # pages, controls and cards that aren't wanted: "page:rare", "bar:conf", "card:forecast/..."
     "dashboards": None,
     "removed_reasons": {"wrong": "Wrong bird", "unidentified": "Can't tell", "noise": "Not a bird"},
 }

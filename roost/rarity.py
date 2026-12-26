@@ -5,9 +5,10 @@ Two separate numbers, because with sound recognition the rarest birds are also t
   evidence 0-100  how well the detections back it up
 Rare with strong evidence is a find. Rare with weak evidence is something to listen to first.
 """
+import datetime as dt
 import math
 
-from . import area, taxa
+from . import area, nearby as around, taxa
 from .analysis import first_dates, iso
 
 ABA = {"1": 0.0, "2": 0.35, "3": 0.7, "4": 0.9, "5": 1.0, "6": 1.0}
@@ -38,6 +39,8 @@ def scores(s):
     nodes = {r["sci"]: r["n"] for r in s.q("sci, COUNT(DISTINCT node_id) AS n", "GROUP BY sci", period=False, dedupe=False)}
     inside = {r["sci"]: r for r in s.q("sci, COUNT(*) AS n, MAX(date) AS last", "GROUP BY sci")} if s.kind != "all" else None
     month = s.now.month
+    lately = around.lately(store)
+    recent = iso(s.now.date() - dt.timedelta(days=21))
     out = []
     for r in rows:
         if inside is not None and r["sci"] not in inside:
@@ -86,6 +89,10 @@ def scores(s):
         many = nodes.get(r["sci"], 1)
         proof = (50 * max(0, min(1, (r["best"] - 0.65) / 0.33)) + 25 * min(1, math.log2(1 + r["n"]) / 5)
                  + 15 * min(1, r["days"] / 5) + (10 if many > 1 else 0))
+        witness = r["last"] >= recent and lately.get(taxa.key(r["sci"], r["com"]))
+        if witness:
+            proof += 15
+            reasons.insert(0, f"Also reported within about 50 km lately ({witness})")
         if r["n"] == 1:
             doubts.append("a single detection")
         if r["best"] < 0.8:

@@ -13,7 +13,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import VERSION, analysis as an, area, forecast, nodes, rarity, taxa, updater, work
+from . import VERSION, analysis as an, area, forecast, nearby, nodes, rarity, taxa, updater, work
 from .media import Photos, folder_size
 from .store import Problem
 
@@ -66,6 +66,7 @@ ASK = {
     "arrivals": lambda s, p: forecast.arrivals(s),
     "twins": lambda s, p: area.twins(s, p.get("date"), same_season=p.get("season") == "1"),
     "area": lambda s, p: area.history(s.store, p.get("sci", ""), num(p, "km", 25)),
+    "nearby": lambda s, p: nearby.around(s),
 }
 
 
@@ -78,6 +79,8 @@ class App:
         self.server = None
         self.photos.want_all()
         threading.Thread(target=work.auto_sync, args=(store, self.jobs), daemon=True).start()
+        if not demo:
+            threading.Thread(target=nearby.keep_fresh, args=(store, self.jobs), daemon=True).start()
         if store.settings()["check_updates"] and store.settings()["online"] and not demo:
             threading.Thread(target=self._look_for_update, daemon=True).start()
 
@@ -98,8 +101,14 @@ class App:
         return {"rev": self.store.rev, "jobs": self.jobs.list(), "waiting": len(work.waiting(self.store)),
                 "photos": self.photos.status(), "update": updater.status()["newer"]}
 
-    def boot(self):
+    def settings(self):
+        """The settings for the page. The eBird key stays here, like the passwords."""
         s = self.store.settings()
+        s["has_ebird_key"] = bool(s.pop("ebird_key"))
+        return s
+
+    def boot(self):
+        s = self.settings()
         ns = self.store.nodes()
         for n in ns:
             got = self.store.one("SELECT COUNT(*) AS n, MIN(date) AS first, MAX(date) AS last FROM detections WHERE node_id=?", (n["id"],))
@@ -196,11 +205,13 @@ class App:
         st, jobs = self.store, self.jobs
         if path == "settings":
             old = st.settings()
+            if "ebird_key" in b:
+                b["ebird_key"] = nearby.good_key(b["ebird_key"])
             st.set(b)
             if "dedupe_seconds" in b and b["dedupe_seconds"] != old["dedupe_seconds"]:
                 st.dedupe()
             st.bump()
-            return {"settings": st.settings()}
+            return {"settings": self.settings()}
         if path == "nodes":
             if b.get("kind", "pi") == "pi":
                 if "url" in b:
@@ -267,6 +278,11 @@ class App:
             return work.clear_plan(st, int(b["id"]))[4]
         if path == "clear":
             return jobs.start("clear", "Freeing space", work.clear, st, int(b["id"]), bool(b.get("rows")))
+        if path == "nearby":
+            if self.demo:
+                raise Problem("The demo's surroundings are made up. With your own node this asks BirdWeather and eBird.")
+            st.set({"nearby": True})
+            return jobs.start("nearby", "Around you", nearby.refresh, st)
         if path == "area":
             if b.get("all"):
                 return jobs.start("area", "Area history", area.fetch_all, st, int(b.get("km") or 25))
