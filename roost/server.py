@@ -79,6 +79,7 @@ class App:
         self.server = None
         self.photos.want_all()
         threading.Thread(target=work.auto_sync, args=(store, self.jobs), daemon=True).start()
+        threading.Thread(target=work.auto_push, args=(store, self.jobs), daemon=True).start()
         if not demo:
             threading.Thread(target=nearby.keep_fresh, args=(store, self.jobs), daemon=True).start()
         if store.settings()["check_updates"] and store.settings()["online"] and not demo:
@@ -98,7 +99,7 @@ class App:
 
     # ------------------------------------------------------------ reading
     def status(self):
-        return {"rev": self.store.rev, "jobs": self.jobs.list(), "waiting": len(work.waiting(self.store)),
+        return {"rev": self.store.rev, "jobs": self.jobs.list(), "waiting": work.stuck(self.store),
                 "photos": self.photos.status(), "update": updater.status()["newer"]}
 
     def settings(self):
@@ -242,13 +243,7 @@ class App:
             if b.get("together"):                            # the same call, as the other nodes heard it
                 ids = list({r["id"] for i in ids for r in st.q(
                     "SELECT id FROM detections WHERE id=? OR (event_id=(SELECT event_id FROM detections WHERE id=?) AND status='ok')", (i, i))})
-            r = st.correct(ids, b["action"], b.get("sci", ""), b.get("com", ""), b.get("reason", ""))
-            if r["count"] and b["action"] != "confirm" and st.settings()["push_mode"] == "auto":
-                try:
-                    jobs.start("push", "Writing corrections", work.push, st, [])
-                except Problem:
-                    pass
-            return r
+            return st.correct(ids, b["action"], b.get("sci", ""), b.get("com", ""), b.get("reason", ""))
         if path == "undo":
             return {"count": st.undo(b.get("ids"), b.get("batch"))}
         if path == "rules/preview":
@@ -272,12 +267,12 @@ class App:
                 n = st.undo([r["id"] for r in st.q("SELECT id FROM corrections WHERE source=?", (f"rule:{int(b['id'])}",))])
             return {"count": n}
         if path == "archive":
-            return jobs.start("archive", "Offload", work.archive, st, int(b["node"]), b.get("from"), b.get("to"), bool(b.get("clips", True)),
-                              bool(b.get("spectrograms")))
-        if path == "clear/plan":
-            return work.clear_plan(st, int(b["id"]))[4]
-        if path == "clear":
-            return jobs.start("clear", "Freeing space", work.clear, st, int(b["id"]), bool(b.get("rows")))
+            what = (st, int(b["node"]), b.get("from"), b.get("to"))
+            if b.get("clear"):
+                return jobs.start("archive", "Archive", work.offload, *what, bool(b.get("records", True)), bool(b.get("spectrograms")))
+            return jobs.start("archive", "Archive", work.archive, *what, bool(b.get("clips", True)), bool(b.get("spectrograms")))
+        if path == "archive/plan":
+            return work.plan(st, int(b["node"]), b.get("from"), b.get("to"))
         if path == "nearby":
             if self.demo:
                 raise Problem("The demo's surroundings are made up. With your own node this asks BirdWeather and eBird.")

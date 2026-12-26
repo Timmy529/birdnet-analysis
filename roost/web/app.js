@@ -70,7 +70,7 @@ function dist(km) {
   const v = Math.abs(km) * (inMiles() ? 0.621371 : 1), u = inMiles() ? "miles" : "km";
   return v < 1.5 ? `about 1 ${inMiles() ? "mile" : "km"}` : `${(v >= 100 ? Math.round(v / 10) * 10 : Math.round(v)).toLocaleString()} ${u}`;
 }
-const PAGES = [["", "Dashboard", "home"], ["species", "Species", "bird"], ["review", "Review & fix", "check"], ["trends", "Trends", "trend"], ["explore", "Explore", "search"], ["forecast", "Forecast", "sun"], ["nearby", "Around you", "compass"], ["rare", "Rare birds", "star"], ["history", "History", "clock"], ["nodes", "Nodes", "node"], ["offload", "Offload", "box"], ["settings", "Settings", "gear"]];
+const PAGES = [["", "Dashboard", "home"], ["species", "Species", "bird"], ["review", "Review & fix", "check"], ["trends", "Trends", "trend"], ["explore", "Explore", "search"], ["forecast", "Forecast", "sun"], ["nearby", "Around you", "compass"], ["rare", "Rare birds", "star"], ["history", "History", "clock"], ["nodes", "Nodes", "node"], ["offload", "Archive", "box"], ["settings", "Settings", "gear"]];
 const SYNCS = [["day", "Last 24 hours"], ["last", "Since the last sync"], ["week", "Last 7 days"], ["month", "Last 30 days"], ["ytd", "Year to date"], ["all", "All time"], ["custom", "Custom period"]];
 
 // ------------------------------------------------------------------ the server
@@ -383,6 +383,7 @@ const App = {
   shown: {},
   showJobs(jobs) {
     for (const j of jobs) {
+      if (j.quiet) continue;
       let t = this.shown[j.id];
       if (j.state === "running") {
         if (!t) { t = this.shown[j.id] = h("div", { class: "toast", role: "status" }, h("div", { class: "grow" }, h("b", {}, j.title), h("div", { class: "small muted", "data-t": "" }), h("progress", { "aria-label": j.title }))); this.toasts.append(t); }

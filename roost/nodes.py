@@ -198,6 +198,7 @@ class Link:
         self.cache = store.dir / "nodes" / f"node-{node['id']}"
         self.ssh = node["kind"] == "pi" and bool(node["ssh_user"])
         self.file = node["kind"] == "file"
+        self.folder = store.archive_folder(node["id"])
 
     def helper(self, op, params=None):
         p = dict(params or {})
@@ -312,17 +313,15 @@ class Link:
 
     def clip_here(self, d, png=False):
         """Where the laptop's copy of a clip is (or would be). ':' isn't allowed in Windows file names."""
-        base = self.store.settings()["archive_dir"]
-        base = pathlib.Path(base).expanduser() if base else self.store.dir / "archive"
         parts = [re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", p) for p in self.clip_parts(d)]
         if any(p in ("", ".", "..") for p in parts):
             raise Problem("This detection has no sound clip.")
-        return base / f"node-{self.node['id']}" / "clips" / parts[0] / parts[1] / (parts[2] + (".png" if png else ""))
+        return self.folder / "clips" / parts[0] / parts[1] / (parts[2] + (".png" if png else ""))
 
-    def fetch_clip(self, d, png=False):
+    def fetch_clip(self, d, png=False, again=False):
         """The clip (or its spectrogram) as a file on this computer, fetched the first time."""
         here = self.clip_here(d, png)
-        if here.exists():
+        if here.exists() and not again:
             return here
         if not d["on_node"]:
             raise Problem("This clip is no longer on the node, and wasn't saved here.")

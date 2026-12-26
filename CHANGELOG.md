@@ -1,5 +1,12 @@
 # Changes
 
+## 1.2.0
+
+- The node is the single source for what isn't archived: over SSH, corrections (and undoing them) are now written to it a few seconds after your last change, or when it is back. **Corrections that were still waiting are written too.** Settings can turn this off. Nodes without an SSH login still wait for your yes, because it can't be undone there.
+- **Archive** (was Offload) is one step: copy a period, check every record and every clip by checksum, and only then clear it from the node. If anything differs, nothing is cleared.
+- Archiving a period again adds to its file instead of replacing it.
+- Fixed: undoing the renaming of an archived detection no longer puts it back on the node, and "since the last sync" no longer skips hours after an older period was synced or archived.
+
 ## 1.1.0
 
 - **Around you**, a new page: birds heading your way on migration, birds others near you hear and you don't, and unusual sightings. From BirdWeather, and from the Cornell Lab's eBird if you add your own free key. Off until you switch it on.

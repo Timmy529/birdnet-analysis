@@ -1,8 +1,11 @@
 """The things that take a while: syncing, writing corrections back, offloading. Each runs as a job
 the page can follow."""
+import collections
 import datetime as dt
+import hashlib
 import itertools
 import logging
+import os
 import shutil
 import sqlite3
 import threading
@@ -16,6 +19,8 @@ log = logging.getLogger("roost")
 STAMP = "%Y-%m-%d %H:%M:%S"
 PRESETS = {"day": "Last 24 hours", "week": "Last 7 days", "month": "Last 30 days", "ytd": "Year to date",
            "last": "Since the last sync", "all": "All time", "custom": "Custom"}
+# One thing at a time per node: a sync or a correction in the middle of clearing would see half of it.
+TURN = collections.defaultdict(threading.RLock)
 
 
 class Jobs:
@@ -64,9 +69,10 @@ def period(store, node, preset, start=None, stop=None, now=None):
             a, b = b, a
         return f"{a} 00:00:00", min(f"{b} 23:59:59", end)
     if preset == "last":
-        r = store.one("SELECT MAX(at) AS at FROM sync_log WHERE node_id=?", (node["id"],))
-        if r and r["at"]:                                    # overlap: BirdNET is always a little behind
-            return (dt.datetime.fromtimestamp(r["at"]) - dt.timedelta(hours=1)).strftime(STAMP), end
+        # up to where it was read, not when: archiving last spring says nothing about this morning
+        r = store.one("SELECT MAX(stop) AS stop FROM sync_log WHERE node_id=?", (node["id"],))
+        if r and r["stop"]:                                  # overlap: BirdNET is always a little behind
+            return (dt.datetime.strptime(r["stop"], STAMP) - dt.timedelta(hours=1)).strftime(STAMP), end
         return "0000-00-00 00:00:00", end
     if preset == "all":
         return "0000-00-00 00:00:00", end
@@ -79,6 +85,11 @@ def period(store, node, preset, start=None, stop=None, now=None):
 
 
 def sync_node(store, node, start, stop):
+    with TURN[node["id"]]:
+        return _sync_node(store, node, start, stop)
+
+
+def _sync_node(store, node, start, stop):
     link = nodes.Link(store, node)
     store.note_sync(node["id"], last_try=time.time())
     try:
@@ -116,7 +127,7 @@ def sync(job, store, node_ids, preset, start=None, stop=None):
             a, b = period(store, n, preset, start, stop)
             r = sync_node(store, n, a, b)
             results.append(dict(r, node=n["name"], ok=True))
-            if store.settings()["push_mode"] == "auto" and waiting(store, n["id"]):
+            if writes_itself(store, n) and waiting(store, n["id"]):
                 push_node(store, n)
         except Problem as e:
             results.append({"node": n["name"], "ok": False, "error": str(e)})
@@ -134,6 +145,12 @@ def sync(job, store, node_ids, preset, start=None, stop=None):
 def waiting(store, node_id=None):
     return store.q("SELECT * FROM corrections WHERE state IN ('pending','undo')" + (" AND node_id=?" if node_id else "")
                    + " ORDER BY id", (node_id,) if node_id else ())
+
+
+def writes_itself(store, node):
+    """Whether corrections go to this node without asking. Over the web alone they can't be taken back there."""
+    mode = store.settings()["push_mode"]
+    return mode == "auto" or (mode == "ssh" and (node["kind"] == "file" or bool(node["ssh_user"])))
 
 
 def row_of(d, **change):
@@ -157,8 +174,8 @@ def edit_for(cor, d):
             return dict(base, op="remove")
         sci, com = cor["to_sci"], cor["to_com"]
     else:
-        if not d["on_node"]:
-            return dict(base, op="restore")
+        if not d["on_node"]:                                 # taken off the node by this correction, or archived
+            return dict(base, op="restore") if cor["action"] == "remove" else None
         sci, com = cor["from_sci"], cor["from_com"]
     if d["raw_sci"] == sci:
         return None
@@ -166,6 +183,11 @@ def edit_for(cor, d):
 
 
 def push_node(store, node, job=None):
+    with TURN[node["id"]]:
+        return _push_node(store, node, job)
+
+
+def _push_node(store, node, job=None):
     link = nodes.Link(store, node)
     use_web = not (link.ssh or link.file)
     counts = {"written": 0, "waiting": 0, "notes": []}
@@ -279,7 +301,49 @@ def push(job, store, node_ids=None):
     return out
 
 
-# ------------------------------------------------------------------ offloading
+# ------------------------------------------------------------------ archiving
+COLS = pi_helper.COLS
+
+
+def keyed(rows):
+    """Rows of a node by the key they have here."""
+    out = {}
+    for r in rows:
+        key, n = f"{r[0]}|{r[1]}|{r[11]}|{r[2]}", 2
+        while key in out:
+            key, n = f"{r[0]}|{r[1]}|{r[11]}|{r[2]}|{n}", n + 1
+        out[key] = list(r)
+    return out
+
+
+def write_db(path, rows):
+    """A database like BirdNET-Pi's own. It takes the place of an earlier one only when it is complete."""
+    part = path.with_name(path.name + ".part")
+    part.unlink(missing_ok=True)
+    con = sqlite3.connect(part)
+    try:
+        con.execute("CREATE TABLE detections (Date DATE, Time TIME, Sci_Name VARCHAR(100) NOT NULL, Com_Name VARCHAR(100) NOT NULL, "
+                    "Confidence FLOAT, Lat FLOAT, Lon FLOAT, Cutoff FLOAT, Week INT, Sens FLOAT, Overlap FLOAT, "
+                    "File_Name VARCHAR(100) NOT NULL)")
+        con.executemany(f"INSERT INTO detections VALUES ({','.join('?' * 12)})", rows)
+        con.commit()
+    finally:
+        con.close()
+    os.replace(part, path)
+
+
+def read_db(path):
+    con = sqlite3.connect(path)
+    try:
+        if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise Problem("The saved database can't be read back. Nothing was cleared. Try again, perhaps on another drive.")
+        return con.execute(f"SELECT {', '.join(COLS)} FROM detections ORDER BY rowid").fetchall()
+    except sqlite3.Error as e:
+        raise Problem(f"The saved database can't be read back ({e}). Nothing was cleared.") from e
+    finally:
+        con.close()
+
+
 def archive(job, store, node_id, start, stop, clips=True, spectrograms=False):
     """Save a period of a node on this computer: a database file in BirdNET-Pi's own format, plus the sound clips."""
     node = store.node(node_id)
@@ -293,11 +357,10 @@ def archive(job, store, node_id, start, stop, clips=True, spectrograms=False):
         raise Problem("The node has nothing in that period.")
     got = bytes_ = 0
     problems = {}
+    folder = link.folder
+    folder.mkdir(parents=True, exist_ok=True)
     if clips:
         job.update(total=len(dets), done=0, text="Copying sound clips")
-        need = 0
-        folder = link.clip_here(dets[0]).parents[2]
-        folder.mkdir(parents=True, exist_ok=True)
 
         def fetch(d):
             try:
@@ -323,88 +386,206 @@ def archive(job, store, node_id, start, stop, clips=True, spectrograms=False):
                 else:
                     got, bytes_, away = got + 1, bytes_ + size, 0
                 job["text"] = f"Copying sound clips: {job['done']:,} of {len(dets):,}, {bytes_ / 1e6:,.0f} MB"
-                if need == 0 and shutil.disk_usage(folder).free < 200e6:
+                if shutil.disk_usage(folder).free < 200e6:
                     raise Problem("This computer is nearly out of disk space, so copying stopped. Nothing was removed.")
-    base = link.clip_here(dets[0]).parents[3]
-    base.mkdir(parents=True, exist_ok=True)
-    path = base / f"detections_{a[:10]}_{b[:10]}.db"
-    path.unlink(missing_ok=True)
-    con = sqlite3.connect(path)
-    con.execute("CREATE TABLE detections (Date DATE, Time TIME, Sci_Name VARCHAR(100) NOT NULL, Com_Name VARCHAR(100) NOT NULL, "
-                "Confidence FLOAT, Lat FLOAT, Lon FLOAT, Cutoff FLOAT, Week INT, Sens FLOAT, Overlap FLOAT, "
-                "File_Name VARCHAR(100) NOT NULL)")
-    con.executemany(f"INSERT INTO detections VALUES ({','.join('?' * 12)})", [list(row_of(d).values()) for d in dets])
-    con.commit()
-    con.close()
+    path = folder / f"detections_{a[:10]}_{b[:10]}.db"
+    # The records exactly as the node has them. What an earlier run already archived and cleared stays in the file.
+    fresh = keyed(link.rows(a, b)[0])
+    rows, saved = [], []
+    for d in store.q("SELECT * FROM detections WHERE node_id=? AND (on_node=1 OR archived=1) AND date BETWEEN ? AND ? ORDER BY ts",
+                     (node_id, a[:10], b[:10])):
+        r = fresh.get(d["key"])
+        if r:
+            r[4] = r[4] or d["raw_conf"]                     # BirdNET-Pi's own rename sets the confidence to 0
+        rows.append(r or list(row_of(d).values()))
+        saved.append((d["id"],))
+    write_db(path, rows)
     with store.write_lock, store.con() as c:
-        c.executemany("UPDATE detections SET archived=1 WHERE id=?", [(d["id"],) for d in dets])
-        i = c.execute("INSERT INTO archives(node_id,start,stop,created,rows,clips,missing,bytes,path,state) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                      (node_id, a[:10], b[:10], time.time(), len(dets), got, len(dets) - got if clips else 0, bytes_, str(path),
-                       "saved")).lastrowid
+        c.executemany("UPDATE detections SET archived=1 WHERE id=?", saved)
+        old = c.execute("SELECT id, clips, bytes FROM archives WHERE node_id=? AND start=? AND stop=? AND path=?",
+                        (node_id, a[:10], b[:10], str(path))).fetchone()
+        have = got + len(rows) - len(dets) if old else got   # what was cleared before had its clip counted then
+        values = (time.time(), len(rows), min(have, len(rows)), len(dets) - got if clips else 0,
+                  max(bytes_, old["bytes"] or 0) if old else bytes_)
+        if old:
+            i = old["id"]
+            c.execute("UPDATE archives SET created=?, rows=?, clips=?, missing=?, bytes=? WHERE id=?", (*values, i))
+        else:
+            i = c.execute("INSERT INTO archives(node_id,start,stop,path,state,created,rows,clips,missing,bytes) VALUES (?,?,?,?,'saved',?,?,?,?,?)",
+                          (node_id, a[:10], b[:10], str(path), *values)).lastrowid
+    store.bump()
     job["text"] = f"Saved {len(dets):,} detections and {got:,} clips" + (
         "".join(f". {n:,} without: {why}" for why, n in list(problems.items())[:3]))
     return {"archive": i, "rows": len(dets), "clips": got, "missing": problems}
 
 
-def clear_plan(store, archive_id):
-    """What clearing the node of an archived period would do. Today is never touched: BirdNET is still writing."""
+def yesterday():
+    return (dt.date.today() - dt.timedelta(days=1)).isoformat()
+
+
+def plan(store, node_id, start, stop):
+    """What archiving a period would do, for the question before it."""
+    node = store.node(node_id)
+    a, b = period(store, node, "custom", start, stop)
+    a, b = a[:10], min(b[:10], yesterday())
+    n = store.one("SELECT COUNT(*) AS n FROM detections WHERE node_id=? AND on_node=1 AND date BETWEEN ? AND ?", (node_id, a, b))["n"]
+    return {"node": node["name"], "start": a, "stop": b, "rows": n, "ssh": node["kind"] == "file" or bool(node["ssh_user"]),
+            "asks": not writes_itself(store, node) and len(waiting(store, node_id))}
+
+
+def offload(job, store, node_id, start, stop, records=True, spectrograms=False):
+    """Copy a period here, check the copy against the node, and only then clear it there."""
+    node = store.node(node_id)
+    if not (node["kind"] == "file" or node["ssh_user"]):
+        raise Problem("Clearing a node needs its SSH login, so that every clip can be checked first. Add it under Nodes.")
+    p = plan(store, node_id, start, stop)                    # today is never touched: BirdNET is still writing
+    if p["start"] > p["stop"]:
+        raise Problem("Today stays on the node, because BirdNET is still writing it. Choose an earlier last day.")
+    if writes_itself(store, node) and waiting(store, node_id):
+        push_node(store, node, job)                          # so that what is archived is already corrected
+    saved = archive(job, store, node_id, p["start"], p["stop"], True, spectrograms)
+    with TURN[node_id]:
+        return check_and_clear(job, store, node, saved["archive"], records)
+
+
+def same_row(a, b):
+    """Two records, the first from the archive. A confidence of 0 on the node only means "renamed there"."""
+    return all(x == y or (k == "Confidence" and not y) for k, x, y in zip(COLS, a, b))
+
+
+def checksum(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def check_and_clear(job, store, node, archive_id, records):
     ar = store.one("SELECT * FROM archives WHERE id=?", (archive_id,))
-    if not ar:
-        raise Problem("That archive isn't in the list.")
-    node = store.node(ar["node_id"])
-    link = nodes.Link(store, node)
-    yesterday = (dt.date.today() - dt.timedelta(days=1)).isoformat()
-    dets = store.q("SELECT * FROM detections WHERE node_id=? AND on_node=1 AND archived=1 AND date BETWEEN ? AND ?",
-                   (node["id"], ar["start"], min(ar["stop"], yesterday)))
+    link, name = nodes.Link(store, node), node["name"]
+    span = (ar["start"] + " 00:00:00", ar["stop"] + " 23:59:59")
+    # 1. every record: what is in the file has to be what the node has at this moment
+    job.update(text="Checking the records", done=0, total=0)
+    in_file, on_pi = keyed(read_db(ar["path"])), keyed(link.rows(*span)[0])
     busy = {r["det_id"] for r in waiting(store, node["id"])}
-    items, no_copy = [], 0
+    dets = store.q("SELECT * FROM detections WHERE node_id=? AND on_node=1 AND archived=1 AND date BETWEEN ? AND ? ORDER BY ts",
+                   (node["id"], ar["start"], ar["stop"]))
+    left = {"waiting": 0, "odd": 0}
+    items, differ = [], 0
     for d in dets:
-        if d["id"] in busy:
+        if d["key"] not in on_pi:                            # gone from the node in the meantime
             continue
-        here = link.clip_here(d)
-        size = here.stat().st_size if here.exists() else None
-        no_copy += size is None
-        items.append((d, size))
-    return ar, node, link, items, {"clips": len(items) - no_copy, "no_copy": no_copy, "waiting": len(busy),
-                                   "bytes": sum(s or 0 for _, s in items), "rows": len(items),
-                                   "ssh": link.ssh or link.file, "node": node["name"], "start": ar["start"],
-                                   "stop": min(ar["stop"], yesterday)}
-
-
-def clear(job, store, archive_id, rows=False):
-    """Free up space on a node. Only what is verifiably on this computer goes."""
-    ar, node, link, items, plan = clear_plan(store, archive_id)
-    if not (link.ssh or link.file):
-        raise Problem("Clearing a node needs its SSH login. Add it under Nodes.")
-    # Without a copy of the clip here, the clip stays on the node (the helper checks sizes). A record whose
-    # clip is gone from both places can still go: the record itself is in the archive.
-    todo = [(d, s) for d, s in items if rows or s is not None]
-    if not todo:
-        raise Problem("There is nothing to clear: no clip of this period is saved on this computer.")
-    job.update(total=len(todo), text=f"Clearing {node['name']}")
+        if d["key"] not in in_file or not same_row(in_file[d["key"]], on_pi[d["key"]]):
+            differ += 1
+            continue
+        try:
+            here = link.clip_here(d)
+        except Problem:
+            left["odd"] += 1
+            continue
+        if d["id"] in busy:
+            left["waiting"] += 1
+            continue
+        items.append({"d": d, "here": here, "is": None})
+    if differ:
+        raise Problem(f"{differ:,} records on {name} aren't the same as in the saved copy, so nothing was cleared there. "
+                      "Archive the period again.")
+    # 2. every clip, byte for byte. One that differs is fetched once more.
+    job.update(total=len(items), done=0)
+    for k in range(0, len(items), 300):
+        part = items[k:k + 300]
+        job["text"] = f"Checking the clips: {k:,} of {len(items):,}"
+        bad = compare(link, part)
+        if bad:
+            for it in bad:
+                try:
+                    link.fetch_clip(it["d"], again=True)
+                except (Problem, OSError) as e:
+                    log.warning("fetching %s again: %s", it["d"]["file_name"], e)
+            bad = compare(link, bad)
+        if bad:
+            raise Problem(f"{len(bad):,} clip{'' if len(bad) == 1 else 's'} on {name} couldn't be copied faithfully, for example "
+                          f"{bad[0]['d']['file_name']}. Nothing was cleared there. What was copied is saved; start again to go on.")
+        job["done"] += len(part)
+    left["odd"] += sum(it["is"] == "elsewhere" for it in items)
+    items = [it for it in items if it["is"] != "elsewhere" and (records or it["is"])]
+    clips = sum(it["is"] is not None for it in items)
+    # 3. now it can go. Clips first: that also makes room for the backup on a card that is full.
+    job.update(text=f"Clearing {name}", total=0, done=0)
+    ask = [{"row": dict(zip(COLS, on_pi[it["d"]["key"]])), "is": it["is"]} for it in items]
     total = {"clips": 0, "rows": 0, "freed": 0, "skipped": {"locked": 0, "different": 0}}
-    step = len(todo) if rows else 4000                       # with rows it's one batch, so there is one backup
-    for k in range(0, len(todo), step):
-        part = todo[k:k + step]
-        r = link.helper("clear", {"rows": rows, "items": [{"row": row_of(d), "size": s} for d, s in part]})
-        for x in ("clips", "rows", "freed"):
+    for k in range(0, len(ask), 4000):
+        r = link.helper("clear", {"rows": False, "items": ask[k:k + 4000]})
+        for x in ("clips", "freed"):
             total[x] += r[x]
         for x in total["skipped"]:
             total["skipped"][x] += r["skipped"][x]
-        job["done"] += len(part)
-    if rows:                                                 # look again, so on_node is what the node really has
-        left = {(r[0], r[1], r[11], r[2]) for r in link.rows(plan["start"] + " 00:00:00", plan["stop"] + " 23:59:59")[0]}
+    if records:
+        try:                                                 # one batch, so there is one backup and one transaction
+            total["rows"] = link.helper("clear", {"rows": True, "items": ask})["rows"]
+        except Problem as e:
+            store.run("UPDATE archives SET state='cleared', cleared='clips', cleared_at=? WHERE id=?", (time.time(), archive_id))
+            store.bump()
+            raise Problem(f"The clips are checked and cleared, but the records are still on {name}: {e} Archive the period again to finish.") from e
+        there = keyed(link.rows(*span)[0])                   # look again, so on_node is what the node really has
         with store.write_lock, store.con() as c:
             c.executemany("UPDATE detections SET on_node=0 WHERE id=?",
-                          [(d["id"],) for d, _ in todo if (d["date"], d["time"], d["file_name"], d["raw_sci"]) not in left])
+                          [(it["d"]["id"],) for it in items if it["d"]["key"] not in there])
     store.run("UPDATE archives SET state='cleared', cleared=?, cleared_at=? WHERE id=?",
-              ("clips and records" if rows else "clips", time.time(), archive_id))
+              ("clips and records" if records else "clips", time.time(), archive_id))
     store.bump()
-    kept = [f"{n:,} {what}" for what, n in (("protected in BirdNET-Pi", total["skipped"]["locked"]),
-                                            ("different from the copy here", total["skipped"]["different"])) if n]
-    job["text"] = f"Freed {total['freed'] / 1e6:,.0f} MB on {node['name']}: {total['clips']:,} clips" + (
-        f" and {total['rows']:,} records" if rows else "") + (f". Left alone: {', '.join(kept)}" if kept else "")
-    return total
+    kept = [f"{n:,} {what}" for n, what in ((total["skipped"]["locked"], "protected in BirdNET-Pi"), (total["skipped"]["different"], "changed just now"),
+                                            (left["waiting"], "with corrections that aren't written yet"), (left["odd"], "with an unusual file name or folder")) if n]
+    job["text"] = (f"Checked {len(items):,} detections and {clips:,} clips, all the same as the copy here. {name} is cleared of "
+                   + (f"{total['rows']:,} records and " if records else "") + f"{total['clips']:,} clips, {total['freed'] / 1e6:,.0f} MB"
+                   + (f". Still there: {', '.join(kept)}" if kept else ""))
+    return dict(total, checked=len(items), left=left, archive=archive_id)
+
+
+def compare(link, items):
+    """Ask the node for the checksums of these clips. Returns the ones whose copy here isn't the same."""
+    sums = link.helper("sums", {"items": [list(link.clip_parts(it["d"])) for it in items]})["sums"]
+    bad = []
+    for it, s in zip(items, sums):
+        it["is"] = s if s is None or s == "elsewhere" else s[:2]
+        if it["is"] and s != "elsewhere" and not (it["here"].is_file() and it["here"].stat().st_size == s[0] and checksum(it["here"]) == s[2]):
+            bad.append(it)
+    return bad
+
+
+# ------------------------------------------------------------------ in the background
+def auto_push(store, jobs, pause=8):
+    """Corrections go to the node a few seconds after the last one. A node that is away gets them when it is back."""
+    seen, due, tries = {}, {}, {}
+    while True:
+        time.sleep(3)
+        try:
+            ready, now = [], time.time()
+            for n in store.nodes():
+                sig = tuple((c["id"], c["state"]) for c in waiting(store, n["id"])) if writes_itself(store, n) else ()
+                if sig != seen.get(n["id"], ()):
+                    seen[n["id"]], due[n["id"]], tries[n["id"]] = sig, now + pause, 0
+                elif sig and now >= due[n["id"]]:
+                    ready.append(n["id"])
+            if ready:
+                again = all(tries[i] for i in ready)
+                for i in ready:                              # if they are still there then, it is away, or refuses
+                    tries[i] += 1
+                    due[i] = now + min(60 * 2 ** tries[i], 3600)
+                try:
+                    jobs.start("push", "Writing corrections", push, store, ready)["quiet"] = again   # once is enough
+                except Problem:                              # one is running already
+                    due.update({i: now + pause for i in ready})
+        except Exception:
+            log.exception("auto push")
+
+
+def stuck(store):
+    """Corrections the person should know about: they wait for a yes, or for a node that doesn't answer."""
+    ns = {n["id"]: writes_itself(store, n) for n in store.nodes()}
+    old = time.time() - 60
+    return sum(not ns.get(c["node_id"]) or bool(c["error"]) or (c["state"] == "pending" and c["created"] < old) for c in waiting(store))
 
 
 def auto_sync(store, jobs):
@@ -422,4 +603,4 @@ def auto_sync(store, jobs):
             log.exception("auto sync")
 
 
-__all__ = ["EPOCH", "Jobs", "sync", "push", "archive", "clear"]
+__all__ = ["EPOCH", "Jobs", "sync", "push", "archive", "offload"]

@@ -9,10 +9,11 @@ Rules it keeps:
   * all changes of a batch are one transaction, and BirdNET is never locked out for long;
   * a row is only touched when it is found exactly once, by date, time, file and species;
   * clips are moved to ~/BirdSongs/Roost_Removed, not deleted, except by "clear", which only
-    deletes a clip whose size matches the copy already on the laptop.
+    deletes a clip that hasn't changed since "sums" gave its checksum, and that the laptop compared.
 """
 import base64
 import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -25,6 +26,7 @@ COLS = ["Date", "Time", "Sci_Name", "Com_Name", "Confidence", "Lat", "Lon", "Cut
         "Overlap", "File_Name"]
 OPEN = threading.local()                       # connections of the request being answered
 KEEP_BACKUPS = 3
+BACKUP_LASTS = 3600                            # small corrections within an hour share the backup from before the first
 KEEP_REMOVED_DAYS = 90
 
 
@@ -132,18 +134,23 @@ def op_labels(p):
 
 
 # ------------------------------------------------------------------ changing
-def backup(con, db):
+def backup(con, db, kind="birds", keep=KEEP_BACKUPS, lasts=0):
     where = os.path.join(os.path.expanduser("~"), "roost-backups") if "BirdNET-Pi" in db else db + "-backups"
     os.makedirs(where, exist_ok=True)
+    old = sorted(f for f in os.listdir(where) if f.startswith(kind + "-") and f.endswith(".db"))
+    if old and 0 <= time.time() - os.path.getmtime(os.path.join(where, old[-1])) < lasts:
+        return os.path.join(where, old[-1])
     size = os.path.getsize(db)
     if shutil.disk_usage(where).free < size * 2 + 50e6:
         raise Refused("There isn't enough free space on the node to back up its database first. Nothing was changed.")
-    path = os.path.join(where, time.strftime("birds-%Y%m%d-%H%M%S.db"))
-    out = sqlite3.connect(path)
+    path = os.path.join(where, kind + time.strftime("-%Y%m%d-%H%M%S.db"))
+    if os.path.exists(path + ".part"):
+        os.remove(path + ".part")
+    out = sqlite3.connect(path + ".part")
     con.backup(out, pages=2000, sleep=0.01)
     out.close()
-    old = sorted(f for f in os.listdir(where) if f.startswith("birds-") and f.endswith(".db"))
-    for f in old[:-KEEP_BACKUPS]:
+    os.replace(path + ".part", path)             # a backup that broke off never looks like one
+    for f in [f for f in old if f != os.path.basename(path)][:1 - keep or None]:
         os.remove(os.path.join(where, f))
     return path
 
@@ -181,7 +188,7 @@ def op_edit(p):
     db, songs = places(p)
     removed = os.path.join(os.path.dirname(songs.rstrip("/\\")) or songs, "Roost_Removed")
     con = connect(db, write=True)
-    saved = backup(con, db)
+    saved = backup(con, db, lasts=BACKUP_LASTS)
     out, moves, notes = [], [], []
     con.execute("BEGIN IMMEDIATE")
     try:
@@ -234,13 +241,37 @@ def op_edit(p):
     return {"results": out, "backup": saved}
 
 
-def op_clear(p):
-    """Free up space: delete clips (and, if asked, rows) that are safely on the laptop.
+def op_sums(p):
+    """Checksums of clips, for comparing them with the laptop's copies. p["items"]: [[date, folder, file name], ...]
 
-    p["items"]: [{"row": {...}, "size": bytes of the laptop's copy or None}]"""
+    Per clip [size, time of change, sha256], None when it is gone, or "elsewhere" when it is in another folder."""
+    _, songs = places(p)
+    if not os.path.isdir(os.path.join(songs, "By_Date")):
+        raise Refused("There is no folder with sound clips at %s." % songs)
+    out, known = [], {}
+    for date, folder, name in p["items"]:
+        path = clip(songs, date, folder, name)
+        try:
+            st = os.stat(path)
+            h = hashlib.sha256()
+            with open(path, "rb") as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    h.update(block)
+            out.append([st.st_size, st.st_mtime_ns, h.hexdigest()])
+        except FileNotFoundError:
+            if date not in known:
+                known[date] = {f for _, _, files in os.walk(os.path.join(songs, "By_Date", date)) for f in files}
+            out.append("elsewhere" if name in known[date] else None)
+    return {"sums": out}
+
+
+def op_clear(p):
+    """Free up space: delete clips (or, with "rows", also records) that are safely on the laptop.
+
+    p["items"]: [{"row": {...}, "is": [size, time of change] as "sums" found the clip, or None: it had none}]"""
     db, songs = places(p)
     con = connect(db, write=bool(p.get("rows")))
-    saved = backup(con, db) if p.get("rows") else ""
+    saved = backup(con, db, "before-archive", 1) if p.get("rows") else ""
     locked = set()
     try:                                         # clips the person protected in BirdNET-Pi
         with open(os.path.join(os.path.dirname(db), "disk_check_exclude.txt"), encoding="utf-8") as f:
@@ -258,7 +289,8 @@ def op_clear(p):
             skipped["locked"] += 1
             continue
         if os.path.exists(path):
-            if it.get("size") != os.path.getsize(path):
+            st = os.stat(path)
+            if it.get("is") != [st.st_size, st.st_mtime_ns]:
                 skipped["different"] += 1
                 continue
             delete.append(path)
@@ -287,7 +319,7 @@ def op_clear(p):
     return {"clips": clips, "rows": rows, "freed": freed, "skipped": skipped, "backup": saved}
 
 
-OPS = {"info": op_info, "rows": op_rows, "labels": op_labels, "edit": op_edit, "clear": op_clear}
+OPS = {"info": op_info, "rows": op_rows, "labels": op_labels, "edit": op_edit, "sums": op_sums, "clear": op_clear}
 
 
 def run(op, p):

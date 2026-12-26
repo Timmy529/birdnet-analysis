@@ -217,3 +217,5 @@ dialog .foot { display: flex; gap: 8px; justify-content: end; flex-wrap: wrap; }
   .card > header .tools { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; max-width: 80ch; }

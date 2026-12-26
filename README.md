@@ -32,7 +32,7 @@ Two ways to connect, and SSH is worth the extra minute:
 | A sync transfers | the whole database, if it changed | only the period you choose |
 | Change a detection to another bird | yes, but BirdNET-Pi sets its confidence to 0 on the node, and birds with an apostrophe (Cooper's Hawk) can't be written | yes, confidence kept |
 | Declassify | yes, for good on the node | yes, can be undone |
-| Offload: free up the Pi | no | yes |
+| Archive: move old days here and free up the Pi | a copy only | yes |
 
 If the name doesn't resolve on your network, use the IP address.
 
@@ -67,13 +67,21 @@ Tried on 12 past dates and places in the eastern half of the US during migration
 
 ## Fixing misclassifications
 
-Listen, then confirm, change or declassify: one detection, a selection, everything that matches a filter, or by a rule ("this species below 80% at this node is the gate"). It shows in Roost at once. The node's database is only changed when you press **Write changes** (or straight away, if you choose that in Settings).
+Listen, then confirm, change or declassify: one detection, a selection, everything that matches a filter, or by a rule ("this species below 80% at this node is the gate"). It shows in Roost at once, and over SSH it is written to the node a few seconds after your last change. If the node is off, that happens when it is back. Undo is written too. Without an SSH login BirdNET-Pi can't take a correction back, so there it waits until you press **Write changes**. Settings can change either.
 
-Over SSH, the node's database is backed up first to `~/roost-backups` (the last three are kept), and declassified clips move to `~/BirdSongs/Roost_Removed` on the Pi for 90 days instead of being deleted.
+Over SSH, the node's database is backed up first to `~/roost-backups` (the last three are kept, at most one an hour), and declassified clips move to `~/BirdSongs/Roost_Removed` on the Pi for 90 days instead of being deleted.
 
-## Offload
+## Archive
 
-**Offload** saves a period to this computer: a database file in BirdNET-Pi's own format, and the sound clips. Clearing the node is a separate step. Before a clip is deleted there, it is compared with the copy here by size, and stays if they differ. Clips you protected in BirdNET-Pi stay too. You choose whether only clips go, or the database records as well.
+The node is the one source for everything that isn't archived. **Archive and clear the node** moves older days here in one go:
+
+1. It copies the period's records (a database file in BirdNET-Pi's own format) and sound clips to this computer.
+2. It checks the copy: every record against the node's database, and every clip by its SHA-256 checksum, worked out on both sides. A clip that differs is fetched once more. If anything still differs, nothing is cleared.
+3. Only then it clears the period from the node: the clips, their spectrograms, and the records, after a backup of the database there.
+
+Today always stays on the node, and so do clips you protected in BirdNET-Pi and detections with corrections that aren't written yet. In Roost nothing changes: archived days stay in all charts, and their clips still play.
+
+Afterwards this computer has the only copy, so back up the archive folder. BirdNET-Pi's own statistics lose those days, and it may announce old birds as new; there is a tick box to clear only the clips, which are nearly all of the space. **Only save a copy** clears nothing.
 
 ## Updates
 

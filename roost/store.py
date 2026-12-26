@@ -66,7 +66,7 @@ DEFAULTS = {
     "auto_sync": 0,                 # minutes; 0 = only when the button is pressed
     "sync_period": "day",
     "on_deleted": "mirror",         # a detection deleted on the node: "mirror" or "keep"
-    "push_mode": "ask",             # "ask" or "auto"
+    "push_mode": "ssh",             # corrections go to the node by themselves: "ssh" where they can be undone, "auto" always, "ask" never
     "online": True,                 # Wikipedia pictures, update check
     "check_updates": True,
     "archive_dir": "",
@@ -200,6 +200,11 @@ class Store:
             c.execute("DELETE FROM nodes WHERE id=?", (node_id,))
         self.dedupe()
         self.bump()
+
+    def archive_folder(self, node_id):
+        """Where a node's archives and sound clips are kept."""
+        base = self.settings()["archive_dir"]
+        return (pathlib.Path(base).expanduser() if base else self.dir / "archive") / f"node-{node_id}"
 
     def note_sync(self, node_id, **v):
         if "info" in v:
