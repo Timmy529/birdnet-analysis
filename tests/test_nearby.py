@@ -120,6 +120,20 @@ class Around(Case):
             nearby.refresh({"done": 0, "total": 0, "text": ""}, self.store)
         self.assertTrue(nearby.around(analysis.Scope(self.store))["close"])
 
+    def test_background_check_survives_a_hiccup(self):
+        self.store.set({"nearby": True})
+        jobs, real, calls = mock.Mock(), self.store.settings, []
+
+        def settings():
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError("unable to open database file")
+            return real()
+        with mock.patch.object(nearby.time, "sleep", side_effect=[None, None, SystemExit]), mock.patch.object(self.store, "settings", settings), \
+                self.assertLogs("roost", "ERROR"), self.assertRaises(SystemExit):
+            nearby.keep_fresh(self.store, jobs)
+        jobs.start.assert_called_once()
+
     def test_the_key_stays_here(self):
         app = server.App(self.store)
         self.assertTrue(app.post("settings", {"ebird_key": " abc123def456\n"})["settings"]["has_ebird_key"])

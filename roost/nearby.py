@@ -366,3 +366,5 @@ def keep_fresh(store, jobs):
                 jobs.start("nearby", "Around you", refresh, store)
         except Problem:
             pass
+        except Exception:                                   # one hiccup must not end this for good
+            log.exception("around you")
